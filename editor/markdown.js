@@ -238,7 +238,10 @@ export function createMarkdownSerializer(kind) {
       out = out.replace(/(^|\s)(?:(\.{3,})|\|)(?=\s|$)/g, (_, space, dots) => `${space}${dots ? '…' : '\\|'}`);
     }
     state.write();
-    state.out += out;
+    // Through the serializer's own `append`, never `state.out += …`: since prosemirror-markdown 1.14
+    // it tracks the tail of the output separately to answer "is this a fresh line?", and text added
+    // behind its back left the next block glued to this one (`…Primary### Sunday School…`).
+    state.append(out);
   }
 
   /** Inline content at the start of a line, so the first text is escaped as a line start. */
