@@ -47,7 +47,7 @@ You hand out the ward's link however you like: by text, by email, as a QR code o
 - You set when sacrament meeting starts, and the program hours and the weekly notification follow from it.
 - The weekly notification goes out on its own, an hour before the meeting once you've set the meeting time, unless you pick another time. It skips weeks with nothing posted, and you can mark Sundays to skip, such as General Conference.
 - Each person who helps, such as a clerk or a member of the bishopric, signs in with their own passkey: Face ID, a fingerprint or their phone's screen lock. There's no shared password to pass around. You can give someone full access or only the ability to edit.
-- One button turns the week's announcements into a PDF, or into text you can paste into an email for members who still want one.
+- One button turns the week's announcements into a PDF, or into text you can paste into an email for members who still want one. A resource page you mark for it, such as the building schedule, can go along after them.
 
 ## Before you start
 

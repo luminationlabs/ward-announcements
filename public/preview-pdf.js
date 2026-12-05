@@ -17,6 +17,13 @@
  * preview's "Print multi-page PDFs in full at the end" box is ticked (`opts.pdfsAtEnd`) — as a note
  * there and every page full-size after the rest of the document.
  *
+ * Resource pages marked for the export follow the announcements as a `data-resources` block
+ * (`richPreviewHtml()`), less any the preview's checkboxes took out. Here they start a new page,
+ * under their "Resources" heading, after the app link and before any PDF printed in full.
+ *
+ * The page is headed by the app's name, and under it "Announcements" beside the date — unless the
+ * name says so already — since a ward's app is often named for the ward alone.
+ *
  * Emoji get a second font. pdfmake's Roboto has none and pdfmake has no font fallback, so a 👋
  * would print as a box; each emoji sequence becomes its own run set in Noto Emoji (monochrome,
  * OFL, a WOFF subset in public/vendor/noto-emoji/, ~570 KB, fetched with pdfmake). If that font
@@ -281,6 +288,7 @@
       if (isPhrasing(child)) { pending.push(child); return; }
       if (!isElement(child)) return;
       if (attr(child, 'data-app-link') !== null) return; // build() sets this as the closing block
+      if (attr(child, 'data-resources') !== null) return; // and these on a page of their own
       flush();
       var tag = child.nodeName.toUpperCase();
       var style = parseStyle(attr(child, 'style'));
@@ -507,14 +515,18 @@
    * pdfmake's `pageBreakBefore` hook: a heading moves to the next page when nothing but other
    * headings follows it on its own, so a title is never left at the foot of a page with its text
    * overleaf. A run of headings (a section title over an announcement's) moves together, because
-   * the first of them is asked first. A heading that closes the document stays where it is.
+   * the first of them is asked first. A heading that closes the document stays where it is, and so
+   * does one that closes its part of it: when the next page was started on purpose (the resource
+   * pages, an attached PDF printed in full), what is there is not the heading's text, and moving
+   * the heading would give it a page to itself.
    */
   var FOOTER_STYLE = 'pageNumber';
   function keepHeadingWithBody(node, around) {
     if (!node.headlineLevel) return false;
     // pdfmake lists the page's footer among a node's followers; it is not the heading's text.
     var body = function (n) { return n.style !== FOOTER_STYLE; };
-    if (!around.getNodesOnNextPage().some(body)) return false;
+    var overleaf = around.getNodesOnNextPage().filter(body);
+    if (!overleaf.length || overleaf[0].pageBreak === 'before') return false;
     return around.getFollowingNodesOnPage().filter(body).every(function (next) { return !!next.headlineLevel; });
   }
 
@@ -572,6 +584,21 @@
     return linked ? { runs: runs, href: linked.link } : null;
   }
 
+  /** The resource pages' block (`data-resources`) among the preview's children, or null. */
+  function resourcesBlock(root) {
+    return children(root).filter(function (child) {
+      return isElement(child) && attr(child, 'data-resources') !== null;
+    })[0] || null;
+  }
+
+  /**
+   * What the document is, for under the app's name and in the file's: "Announcements", or nothing
+   * when the name already says it ("Maple Grove Ward Announcements").
+   */
+  function kindLabel(title) {
+    return /announcements/i.test(String(title || '')) ? '' : 'Announcements';
+  }
+
   /**
    * The pdfmake document for a preview element. `opts.title` heads the page (the app's name);
    * `opts.emojiFont` names the registered emoji font (null strips emoji); `opts.pdfsAtEnd` prints
@@ -587,12 +614,20 @@
     var images = [];
     activeEmojiFont = opts.emojiFont || null;
     var content = blocks(root, [], images);
+    var resourcesNode = resourcesBlock(root);
+    var resources = resourcesNode ? blocks(resourcesNode, [], images) : [];
     var invite = appLink(root);
     activeEmojiFont = null;
     var dateText = meetingDay(now).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     var head = [];
+    var kind = kindLabel(opts.title);
     if (opts.title) head.push({ text: opts.title, fontSize: 20, bold: true, color: NAVY, margin: [0, 0, 0, 2] });
-    head.push({ text: dateText, fontSize: 10, color: '#666', margin: [0, 0, 0, 10] });
+    head.push({
+      text: kind ? [{ text: kind, bold: true, color: '#333' }, { text: '  ·  ' + dateText }] : dateText,
+      fontSize: kind ? 11 : 10,
+      color: '#666',
+      margin: [0, 0, 0, 10],
+    });
     // A link to the app closes the document, under a rule: the invitation on the left, a QR of the
     // link on the right — for the reader who opened this on a computer or printed it, where there
     // is nothing to tap. Unbreakable, so the rule and the QR never part company across a page.
@@ -613,7 +648,7 @@
 
     var unique = images.filter(function (s, i) { return s && images.indexOf(s) === i; });
     var pdfUrls = [];
-    content.forEach(function (item) {
+    content.concat(resources).forEach(function (item) {
       if (item.pdfAttachment && pdfUrls.indexOf(item.pdfAttachment) < 0) pdfUrls.push(item.pdfAttachment);
     });
     // One at a time: each is a worker, a download and a few page-sized canvases.
@@ -632,61 +667,73 @@
       // announcement comes. One that could not be read is left out, like an image that failed.
       var appendix = [];
       var appended = {};
-      content = content
-        .map(function (item) {
-          if (!item.pdfAttachment) return item;
-          var pdf = pdfs[item.pdfAttachment];
-          if (!pdf) return null;
-          if (pdf.pages.length) {
-            if (!appended[item.pdfAttachment]) {
-              appended[item.pdfAttachment] = true;
-              pdf.pages.forEach(function (page) {
-                appendix.push({
-                  image: page.data,
-                  fit: [Math.min(CONTENT_WIDTH, page.width * 0.75), Math.min(PAGE_CONTENT_HEIGHT, page.height * 0.75)],
-                  alignment: 'center',
-                  pageBreak: 'before',
+      function settle(list) {
+        list = list
+          .map(function (item) {
+            if (!item.pdfAttachment) return item;
+            var pdf = pdfs[item.pdfAttachment];
+            if (!pdf) return null;
+            if (pdf.pages.length) {
+              if (!appended[item.pdfAttachment]) {
+                appended[item.pdfAttachment] = true;
+                pdf.pages.forEach(function (page) {
+                  appendix.push({
+                    image: page.data,
+                    fit: [Math.min(CONTENT_WIDTH, page.width * 0.75), Math.min(PAGE_CONTENT_HEIGHT, page.height * 0.75)],
+                    alignment: 'center',
+                    pageBreak: 'before',
+                  });
                 });
-              });
+              }
+              return {
+                text:
+                  pdf.count > pdf.pages.length
+                    ? 'PDF (' + pdf.count + ' pages): its first ' + pdf.pages.length + ' are printed at the end.'
+                    : 'PDF (' + pdf.count + ' pages): printed in full at the end.',
+                italics: true,
+                fontSize: 10,
+                color: '#555',
+                margin: [0, 2, 0, 8],
+              };
             }
-            return {
-              text:
-                pdf.count > pdf.pages.length
-                  ? 'PDF (' + pdf.count + ' pages): its first ' + pdf.pages.length + ' are printed at the end.'
-                  : 'PDF (' + pdf.count + ' pages): printed in full at the end.',
-              italics: true,
-              fontSize: 10,
-              color: '#555',
-              margin: [0, 2, 0, 8],
-            };
+            if (!pdf.first) return null;
+            byUrl[item.pdfAttachment] = pdf.first;
+            return { image: item.pdfAttachment, fit: item.fit, margin: item.margin };
+          })
+          .filter(Boolean);
+        // An image that failed to fetch leaves no gap: pdfmake throws on a missing image, so the
+        // item is dropped rather than the whole export.
+        var natural = new Map();
+        var resolved = list.filter(function (item) {
+          if (!item.image) return true;
+          var loaded = byUrl[item.image];
+          var data = typeof loaded === 'string' ? loaded : loaded && loaded.data;
+          if (!data) return false;
+          item.image = data;
+          // `fit` scales up as readily as down; cap the box at the image's own size (CSS px → pt)
+          // so a small logo stays small and only a big flyer is shrunk to the page.
+          if (loaded.width && loaded.height) {
+            natural.set(item, { width: loaded.width * 0.75, height: loaded.height * 0.75 });
+            item.fit = [Math.min(item.fit[0], loaded.width * 0.75), Math.min(item.fit[1], loaded.height * 0.75)];
           }
-          if (!pdf.first) return null;
-          byUrl[item.pdfAttachment] = pdf.first;
-          return { image: item.pdfAttachment, fit: item.fit, margin: item.margin };
-        })
-        .filter(Boolean);
-      // An image that failed to fetch leaves no gap: pdfmake throws on a missing image, so the
-      // item is dropped rather than the whole export.
-      var natural = new Map();
-      var resolved = content.filter(function (item) {
-        if (!item.image) return true;
-        var loaded = byUrl[item.image];
-        var data = typeof loaded === 'string' ? loaded : loaded && loaded.data;
-        if (!data) return false;
-        item.image = data;
-        // `fit` scales up as readily as down; cap the box at the image's own size (CSS px → pt)
-        // so a small logo stays small and only a big flyer is shrunk to the page.
-        if (loaded.width && loaded.height) {
-          natural.set(item, { width: loaded.width * 0.75, height: loaded.height * 0.75 });
-          item.fit = [Math.min(item.fit[0], loaded.width * 0.75), Math.min(item.fit[1], loaded.height * 0.75)];
+          return true;
+        });
+        return rowsOfImages(resolved, function (item) { return natural.get(item) || null; });
+      }
+      var resolved = settle(content);
+      // The resource pages open a page of their own, their heading the size of the document's.
+      var extra = settle(resources);
+      if (extra.length) {
+        extra[0] = Object.assign({}, extra[0], { pageBreak: 'before' });
+        if (extra[0].headlineLevel) {
+          extra[0].fontSize = 20;
+          extra[0].margin = [0, 0, 0, 6];
         }
-        return true;
-      });
-      resolved = rowsOfImages(resolved, function (item) { return natural.get(item) || null; });
+      }
       return {
         pageSize: PAGE.size,
         pageMargins: PAGE.margins,
-        info: { title: (opts.title ? opts.title + ' — ' : '') + dateText },
+        info: { title: [opts.title, kind].filter(Boolean).join(' ') + ' — ' + dateText },
         defaultStyle: { font: 'Roboto', fontSize: 11, lineHeight: 1.25, color: '#111' },
         footer: function (page, pages) {
           if (pages < 2) return null;
@@ -694,7 +741,7 @@
         },
         styles: { pageNumber: { alignment: 'center', fontSize: 9, color: '#888' } },
         pageBreakBefore: keepHeadingWithBody,
-        content: head.concat(resolved, foot, appendix),
+        content: head.concat(resolved, foot, extra, appendix),
       };
     });
   }
@@ -707,7 +754,7 @@
   function download(root, opts) {
     opts = opts || {};
     var status = opts.onStatus || function () {};
-    var name = slug(opts.title) + '-' + isoDate(meetingDay(opts.now || new Date())) + '.pdf';
+    var name = slug([opts.title, kindLabel(opts.title)].filter(Boolean).join(' ')) + '-' + isoDate(meetingDay(opts.now || new Date())) + '.pdf';
     var fresh = !(window.pdfMake && window.pdfMake.createPdf);
     status(fresh ? 'Downloading the PDF tools (a few MB, first time only)…' : 'Preparing the PDF…');
     return ensurePdfMake()

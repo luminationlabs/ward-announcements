@@ -378,7 +378,9 @@ One thing you must re-issue after rotating, before the old code's grace runs out
 
 It's still a shared deterrent, not per-person auth — a code shared with the whole ward will leak eventually, so keep genuinely sensitive details off the page.
 
-**A link in the weekly email.** The dashboard's **Preview** (Content tab) has an *Include a link to the app* checkbox. Ticked, the copied text and the saved PDF end, under a rule, with a line inviting the reader to the app, linked with its own 14-day credential (the PDF adds a QR of the same link for anyone reading on a computer). It is never the shared code, so old emails stop working by themselves, and ticking it again the same week reuses the same link. The line says which day the link lapses.
+**Resource pages in the weekly email.** A resource page's edit form has a *Can go out with the announcements* box, off unless someone ticks it. A published page with it ticked follows the announcements in the dashboard's **Preview**, under a "Resources" heading, in both the copied text and the saved PDF (where it starts a new page). The Preview has a checkbox for each such page, ticked to begin with, for leaving one out of a particular week. The Resources tab is behind the access code and an email is not, so mark only pages that can be read outside the ward.
+
+**A link in the weekly email.** The dashboard's **Preview** (Content tab) has an *Include a link to the app* checkbox. Ticked, the announcements in the copied text and the saved PDF end, under a rule, with a line inviting the reader to the app (any resource pages come after it), linked with its own 14-day credential (the PDF adds a QR of the same link for anyone reading on a computer). It is never the shared code, so old emails stop working by themselves, and ticking it again the same week reuses the same link. The line says which day the link lapses.
 
 ⚠️ The database holds the access codes, the invite/device tokens, and the member cookie secret, so **the dashboard's backup (ZIP or JSON) is sensitive** — treat a backup file the way you'd treat the codes themselves.
 

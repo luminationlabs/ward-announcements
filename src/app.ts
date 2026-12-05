@@ -34,6 +34,7 @@ import {
   reorderAnnouncements,
   countPublicAnnouncements,
   listPublicPages,
+  listExportablePages,
   listAllPages,
   getPage,
   createPage,
@@ -315,6 +316,7 @@ export function gateExempt(path: string): boolean {
     path === '/app.js' ||
     path === '/install.js' ||
     path === '/preview-pdf.js' ||
+    path === '/preview-resources.js' ||
     path === '/flyer-pdf.js' ||
     path === '/zip.js' ||
     path === '/backup-zip.js' ||
@@ -1166,14 +1168,18 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
   async function liveRichPreview(): Promise<string> {
     const list = await listPublicAnnouncements();
     const images = groupByOwner(await listAttachmentsForOwners('announcement', list.map((a) => a.id)));
+    // The resource pages marked for the export follow, each one the preview's checkbox can drop.
+    const pages = await listExportablePages();
+    const pageImages = pages.length
+      ? groupByOwner(await listAttachmentsForOwners(PAGE_OWNER, pages.map((p) => p.id)))
+      : new Map<number, AttachmentRow[]>();
     // A PDF shows as its thumbnail, linked to it; one without a thumbnail (only a hand-edited
     // backup could make one) has nothing to show.
+    const shown = (rows: AttachmentRow[] | undefined) =>
+      (rows ?? []).filter((row) => row.content_type !== PDF_TYPE || row.thumb_key);
     return richPreviewHtml(
-      list.map((a) => ({
-        title: a.title,
-        body: a.body,
-        images: (images.get(a.id) ?? []).filter((row) => row.content_type !== PDF_TYPE || row.thumb_key),
-      })),
+      list.map((a) => ({ title: a.title, body: a.body, images: shown(images.get(a.id)) })),
+      pages.map((p) => ({ id: p.id, title: p.title, body: p.body, images: shown(pageImages.get(p.id)) })),
     );
   }
 
@@ -2464,6 +2470,7 @@ interface PageBody {
   title?: string;
   body?: string;
   published?: string;
+  exportable?: string;
 }
 
 function parsePageBody(body: PageBody) {
@@ -2471,6 +2478,7 @@ function parsePageBody(body: PageBody) {
     title: field(body.title).trim(),
     body: field(body.body).trim(),
     published: body.published === '1',
+    exportable: body.exportable === '1',
   };
 }
 

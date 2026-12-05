@@ -229,7 +229,7 @@ describe('the preview-to-PDF converter', () => {
       loadImage: async () => null,
       onStatus: (t) => seen.push(t),
     });
-    assert.equal(name, 'ward-2026-09-27.pdf');
+    assert.equal(name, 'ward-announcements-2026-09-27.pdf');
     assert.deepEqual(fetched, ['/vendor/noto-emoji/NotoEmoji-Regular.woff']);
     assert.equal(registered.vfs['NotoEmoji.woff'], Buffer.from(bytes).toString('base64'));
     assert.equal(registered.fonts.NotoEmoji.normal, 'NotoEmoji.woff');
@@ -352,6 +352,9 @@ describe('the preview-to-PDF converter', () => {
     assert.equal(ask(h2, [h3, footer], [para, footer]), true, 'a run of headings moves together');
     assert.equal(ask(h3, [para, footer], [para, footer]), false, 'its text starts on the same page');
     assert.equal(ask(h3, [footer], []), false, 'a heading that closes the document stays put');
+    const forced = { headlineLevel: 2, pageBreak: 'before' };
+    assert.equal(ask(h3, [footer], [forced, para, footer]), false, 'and so does one that closes the page before a forced break');
+    assert.equal(ask(h2, [h3, footer], [forced, para, footer]), false, 'a run of headings there too');
     assert.equal(ask(para, [footer], [para, footer]), false, 'only headings move');
   });
 
@@ -377,6 +380,92 @@ describe('the preview-to-PDF converter', () => {
     assert.equal(textOf(created[0].content[created[0].content.length - 1]), 'x');
   });
 
+  // A ward's app is often named for the ward alone, and a handout headed "Maple Grove Ward" does
+  // not say what it is. The word is added once: under the name, in the file's name and its title.
+  test('says "Announcements" under a name that does not, and only then', async () => {
+    const { api, created } = load();
+    const opts = (title) => ({ title, now: new Date(2026, 8, 27), loadImage: async () => null });
+    const bare = await api.build(parse(PREVIEW), opts('Maple Grove Ward'));
+    assert.equal(textOf(bare.content[0]), 'Maple Grove Ward', 'the name is still the heading');
+    assert.match(textOf(bare.content[1]), /^Announcements\s+·\s+Sunday, September 27, 2026$/u);
+    assert.equal(bare.content[1].text[0].bold, true);
+    assert.match(bare.info.title, /^Maple Grove Ward Announcements — Sunday/u);
+    assert.equal(await api.download(parse(PREVIEW), opts('Maple Grove Ward')), 'maple-grove-ward-announcements-2026-09-27.pdf');
+
+    for (const title of ['Ward Announcements', 'Maple Grove announcements']) {
+      const named = await api.build(parse(PREVIEW), opts(title));
+      assert.match(textOf(named.content[1]), /^Sunday, September 27, 2026$/u, `${title}: the date alone`);
+      assert.doesNotMatch(named.info.title, /nnouncements.*nnouncements/u);
+    }
+    assert.equal(await api.download(parse(PREVIEW), opts('Ward Announcements')), 'ward-announcements-2026-09-27.pdf');
+    assert.equal(created.length, 2);
+  });
+
+  // The resource pages marked for the export are a `data-resources` block after the announcements
+  // (richPreviewHtml), less any the preview's checkboxes took out.
+  test('resource pages start a new page under their heading, after the app link', async () => {
+    const { api } = load();
+    const invite = `<p data-app-link style="margin:1.6em 0 0"><a href="https://ward.example.org/#i=abc">Get these announcements on your phone each week</a>.</p>`;
+    const resources = `<div data-resources style="font-size:16px">
+<h2 style="font-size:20px;border-top:1px solid #bbb">Resources</h2>
+<section data-export-page="7">
+<h3 style="font-size:17px">Building Schedule</h3>
+<p style="margin:0 0 0.6em">Gym: <strong>Tuesdays</strong>.</p>
+<p style="margin:0.4em 0 0.6em"><a href="https://example.com/images/r1"><img src="https://example.com/images/r1" alt=""></a><a href="https://example.com/images/map.pdf" title="PDF" data-pdf="https://example.com/images/map.pdf" data-pages="3"><img src="https://example.com/images/t" alt="PDF"></a></p>
+</section>
+<section data-export-page="9">
+<h3 style="font-size:17px">Contacts</h3>
+<p style="margin:0 0 0.6em">Call the clerk.</p>
+</section>
+</div>`;
+    const loaded = [];
+    const build = (markup, pdfsAtEnd) =>
+      api.build(parse(markup), {
+        title: 'Maple Grove Ward',
+        now: new Date(2026, 8, 27),
+        pdfsAtEnd,
+        loadImage: async (src) => {
+          loaded.push(src);
+          return 'data:image/jpeg;base64,AAAA';
+        },
+        loadPdf: async (url, full) =>
+          full
+            ? { count: 3, first: null, pages: [1, 2, 3].map((n) => ({ data: `data:image/jpeg;base64,P${n}`, width: 816, height: 1056 })) }
+            : { count: 3, first: { data: 'data:image/jpeg;base64,FIRST', width: 816, height: 1056 }, pages: [] },
+      });
+
+    // The preview holds the announcements, the link the checkbox added, then the resources.
+    const doc = await build(PREVIEW + invite + resources, false);
+    const c = doc.content;
+    const at = c.findIndex((item) => textOf(item) === 'Resources');
+    assert.ok(at > 0);
+    assert.equal(c.filter((item) => item.pageBreak === 'before').length, 1, 'one break, at the section');
+    assert.equal(c[at].pageBreak, 'before');
+    assert.equal(c[at].fontSize, 20, 'headed like the document');
+    assert.equal(c[at].headlineLevel, 2);
+    assert.ok(c[at - 1].unbreakable && c[at - 1].stack[1].columns[1].qr, 'the app link closes the announcements, before the break');
+    assert.equal(textOf(c[at - 2]), 'Body two.', 'and nothing of the resources is among them');
+    assert.deepEqual(
+      Array.from(c.slice(at + 1), (item) => textOf(item) || (item.image ? 'picture' : '?')),
+      // The page's image, then its PDF's first page, each drawn like an announcement's.
+      ['Building Schedule', 'Gym: Tuesdays.', 'picture', 'picture', 'Contacts', 'Call the clerk.'],
+    );
+    assert.ok(loaded.includes('https://example.com/images/r1'), "a page's image is fetched like an announcement's");
+
+    // A page's multi-page PDF goes to the end with the rest, after the resources.
+    const full = await build(PREVIEW + resources, true);
+    const f = full.content;
+    const start = f.findIndex((item) => textOf(item) === 'Resources');
+    assert.match(textOf(f.find((item) => /^PDF \(3 pages\)/u.test(textOf(item)))), /printed in full at the end/u);
+    assert.deepEqual(Array.from(f.slice(-3), (item) => item.image), ['data:image/jpeg;base64,P1', 'data:image/jpeg;base64,P2', 'data:image/jpeg;base64,P3']);
+    assert.ok(start < f.length - 3);
+
+    // With no announcements at all the pages still follow, on their own page.
+    const empty = await build('<div><p><em>No current announcements.</em></p></div>' + resources, false);
+    assert.equal(textOf(empty.content[2]), 'No current announcements.');
+    assert.equal(empty.content[3].pageBreak, 'before');
+  });
+
   test('the date is the Sunday the handout is for, not the day it was exported', async () => {
     const { api, created } = load();
     const dated = async (now) => {
@@ -389,7 +478,7 @@ describe('the preview-to-PDF converter', () => {
     assert.match(await dated(new Date(2026, 11, 30)), /Sunday, January 3, 2027/u, 'across a year end');
 
     const name = await api.download(parse(PREVIEW), { title: 'Ward', now: new Date(2026, 8, 24), loadImage: async () => null });
-    assert.equal(name, 'ward-2026-09-27.pdf', 'the file is named for the same day');
+    assert.equal(name, 'ward-announcements-2026-09-27.pdf', 'the file is named for the same day');
     assert.match(created[created.length - 1].info.title, /September 27, 2026/u);
   });
 
@@ -611,6 +700,23 @@ describe('the PDF itself, through the real pdfmake and read back with the real p
     for (let i = 1; i <= 24; i++) assert.ok(all.includes(`Announcement ${i}`) && all.includes(`Paragraph ${i}:`), `announcement ${i} is printed`);
     for (let n = 1; n <= pages.length; n++) assert.ok(pages[n - 1].text.includes(`${n} of ${pages.length}`), `page ${n} says "${n} of ${pages.length}"`);
     assert.ok(pages[pages.length - 1].links.includes('https://ward.example.org/#i=abc-DEF_123'), `the app link closes the last page: ${JSON.stringify(pages.map((p) => p.links))}`);
+  });
+
+  // A title with no text under it is allowed, and the last announcement can be one. With the
+  // resources overleaf, pdfmake's "keep a heading with its text" rule saw a heading whose text was
+  // on the next page and moved it there — onto a page of its own, since the resources start one.
+  test('an announcement that is only a title stays on its page when resource pages follow', async () => {
+    const { api } = load();
+    const resources = `<div data-resources><h2>Resources</h2><section data-export-page="7"><h3>Building Schedule</h3><p>Gym on Tuesdays.</p></section></div>`;
+    const doc = await api.build(parse(`<div><h3>First</h3><p>Body one.</p><h3>Fast Sunday</h3></div>${resources}`), {
+      title: 'Maple Grove Ward',
+      now: new Date(2026, 8, 27),
+      loadImage: async () => null,
+    });
+    const pages = await readBack(await render(doc));
+    assert.equal(pages.length, 2, `the announcements, then the resources: ${JSON.stringify(pages.map((p) => p.text))}`);
+    assert.ok(pages[0].text.includes('Fast Sunday') && !pages[0].text.includes('Resources'));
+    assert.ok(pages[1].text.includes('Resources') && pages[1].text.includes('Gym on Tuesdays.'));
   });
 
   test('an attached PDF printed in full at the end is one full-size page per page, after the handout', async () => {

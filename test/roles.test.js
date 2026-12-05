@@ -380,6 +380,73 @@ describe('the rich text preview', () => {
       await post('editor', `/admin/announcements/${id}/delete`);
     }
   });
+  // A resource page goes out with the announcements only when it is marked for it *and* published:
+  // the Resources tab is behind the member gate and an email is forwarded, so the default is no.
+  test('carries a resource page only when it is marked for the export and published', async () => {
+    const fragment = async () => (await req('/admin/announcements/preview/fragment', { as: 'editor' })).text();
+    const make = async (form) => {
+      const res = await post('editor', '/admin/pages', form);
+      assert.equal(res.status, 302);
+      return Number(res.headers.get('location').match(/\/admin\/pages\/(\d+)\/edit/u)[1]);
+    };
+    const plain = await make({ title: 'Export plain page', body: 'Stays on the tab.', published: '1' });
+    const marked = await make({
+      title: 'Export marked page',
+      body: '-> Centered line <-\n\nA **bold** word.',
+      published: '1',
+      exportable: '1',
+    });
+
+    const edit = await (await req(`/admin/pages/${marked}/edit`, { as: 'editor' })).text();
+    assert.match(edit, /name="exportable" value="1" checked/u, 'the box keeps its tick');
+    assert.match(
+      await (await req(`/admin/pages/${plain}/edit`, { as: 'editor' })).text(),
+      /name="exportable" value="1"\s+\/>/u,
+      'and is off unless someone ticks it',
+    );
+    assert.match(await (await req('/admin/pages/new', { as: 'editor' })).text(), /name="exportable" value="1"\s+\/>/u);
+
+    let text = await fragment();
+    const resources = text.slice(text.indexOf('<div data-resources'));
+    assert.ok(text.indexOf('<div data-resources') > 0, 'a section of its own, after the announcements');
+    assert.match(resources, />Resources<\/h2>/u);
+    assert.match(resources, new RegExp(`<section data-export-page="${marked}">\\s*<h3[^>]*>Export marked page</h3>`, 'u'));
+    assert.match(resources, /<p style="text-align:center;margin-bottom:0.6em">Centered line<\/p>/u, 'inline-styled like an announcement');
+    assert.doesNotMatch(resources, /class="/u);
+    assert.doesNotMatch(text, /Export plain page/u, 'an unmarked page stays on the tab');
+    assert.equal(text.match(/data-export-page=/gu).length, 1);
+
+    for (const as of ['editor', 'admin']) {
+      const html = await dashboard(as);
+      assert.match(html, /data-resource-options="preview-modal-body"/u, `${as} gets the per-page boxes`);
+      // Not deferred: the inline script that draws the boxes runs straight after it.
+      assert.match(html, /<script src="\/preview-resources.js"><\/script>/u, `${as} gets what the boxes do`);
+    }
+    // Served without a member cookie, like the PDF converter: a clerk's own browser may never have
+    // unlocked the members' page, and the gate's page in its place would leave every box dead.
+    const script = await req('/preview-resources.js', { as: 'nobody' });
+    assert.equal(script.status, 200);
+    assert.match(await script.text(), /window\.PreviewResources/u);
+    assert.match(
+      await (await req('/admin/announcements/preview', { as: 'editor' })).text(),
+      /data-resource-options="preview-page-body"[\s\S]*Export marked page/u,
+    );
+
+    // Unpublished, it is off the tab — and so out of the export, whatever its box says.
+    await post('editor', `/admin/pages/${marked}`, { title: 'Export marked page', body: 'x', exportable: '1' });
+    text = await fragment();
+    assert.doesNotMatch(text, /data-resources|Export marked page/u);
+
+    // Published again but unmarked: gone again, and the member API never mentions the flag.
+    await post('editor', `/admin/pages/${marked}`, { title: 'Export marked page', body: 'x', published: '1' });
+    assert.doesNotMatch(await fragment(), /data-resources/u);
+    const { pages } = await (await req('/api/pages', { as: 'member' })).json();
+    assert.ok(pages.some((p) => p.id === marked));
+    assert.ok(pages.every((p) => !('exportable' in p)));
+
+    for (const id of [plain, marked]) await post('editor', `/admin/pages/${id}/delete`);
+  });
+
   // The modal's markup is rendered with the dashboard, but a drag-to-reorder only POSTs the new
   // order, so the modal refetches the fragment on open — and the fragment has to reflect a reorder
   // straight away.

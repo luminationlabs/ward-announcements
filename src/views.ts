@@ -2472,6 +2472,11 @@ export interface RichPreviewItem {
   images: AttachmentRow[];
 }
 
+/** A resource page marked for the export (`pages.exportable`), in the same shape. */
+export interface RichPreviewPage extends RichPreviewItem {
+  id: number;
+}
+
 /**
  * The current announcements as a block of rich text — HTML fit for pasting into a mail client, a
  * document or a chat, and the markup `public/preview-pdf.js` walks for "Save as PDF".
@@ -2486,13 +2491,11 @@ export interface RichPreviewItem {
  * Image links are absolute when `PUBLIC_ORIGIN` is set, because `/images/:key` is deliberately
  * ungated (see app.ts) and a mail client needs a full URL to fetch one.
  */
-export function richPreviewHtml(items: RichPreviewItem[]): string {
+export function richPreviewHtml(items: RichPreviewItem[], resources: RichPreviewPage[] = []): string {
   const font = 'font-family:-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;';
-  if (!items.length) {
-    return `<div style="${font}font-size:16px;line-height:1.5;color:#111"><p><em>No current announcements.</em></p></div>`;
-  }
+  const wrapper = `${font}font-size:16px;line-height:1.5;color:#111`;
   const origin = config.publicOrigin;
-  const blocks = items.map((item) => {
+  const block = (item: RichPreviewItem): string => {
     const body = renderMarkdown(item.body)
       .replace(
         /<p class="leader"><span class="leader-left">([\s\S]*?)<\/span><span class="leader-dots" aria-hidden="true"><\/span><span class="leader-right">([\s\S]*?)<\/span><\/p>/g,
@@ -2531,9 +2534,22 @@ export function richPreviewHtml(items: RichPreviewItem[]): string {
       item.title,
     )}</h3>
 ${body}${images}`;
-  });
-  return `<div style="${font}font-size:16px;line-height:1.5;color:#111">
-${blocks.join('\n')}
+  };
+  const announcements = items.length
+    ? `<div style="${wrapper}">
+${items.map(block).join('\n')}
+</div>`
+    : `<div style="${wrapper}"><p><em>No current announcements.</em></p></div>`;
+  if (!resources.length) return announcements;
+  // The resource pages marked for the export, as a section of their own after the announcements: a
+  // sibling of the block above rather than part of it, so the app link the checkbox adds can sit
+  // between the two. Under a rule, since an email has no page to turn; the PDF starts a new one
+  // (`public/preview-pdf.js`, which finds the section by `data-resources`). One `<section>` per
+  // page, named by `data-export-page`, which is what the preview's checkboxes take out.
+  return `${announcements}
+<div data-resources style="${wrapper}">
+<h2 style="${font}font-size:20px;font-weight:600;margin:1.6em 0 0;padding:12px 0 0;border-top:1px solid #bbb;color:#1f3a5f">Resources</h2>
+${resources.map((page) => `<section data-export-page="${page.id}">\n${block(page)}\n</section>`).join('\n')}
 </div>`;
 }
 
@@ -2570,7 +2586,7 @@ function previewControls(bodyId: string, opts: { pageLink?: boolean } = {}): str
         <button type="button" class="btn small" data-pdf-preview="${bodyId}" data-title="${escapeHtml(config.appName)}">Save as PDF</button>
         ${
           opts.pageLink
-            ? `<a class="btn small" href="/admin/announcements/preview" target="_blank" rel="noopener">Open as a Page</a>`
+            ? `<a class="btn small" href="/admin/announcements/preview" data-preview-page-link target="_blank" rel="noopener">Open as a Page</a>`
             : ''
         }
         <span class="spinner" data-pdf-spinner hidden aria-hidden="true"></span>
@@ -2578,12 +2594,14 @@ function previewControls(bodyId: string, opts: { pageLink?: boolean } = {}): str
         </div>
         <div class="preview-options">
           <label class="muted small"><input type="checkbox" data-app-link-toggle="${bodyId}"> Include a link to the app</label>
+          <span class="preview-resources" data-resource-options="${bodyId}" hidden></span>
           <label class="muted small" data-pdf-pages-option="${bodyId}" hidden><input type="checkbox" data-pdf-pages-toggle> <span data-pdf-pages-label>Print multi-page PDFs in full at the end</span></label>
         </div>
       </div>`;
 }
 
-const previewScript = (): string => `${scriptTag()}
+const previewScript = (): string => `<script src="/preview-resources.js"></script>
+  ${scriptTag()}
     (function () {
       function selectAll(el) {
         var range = document.createRange();
@@ -2629,12 +2647,60 @@ const previewScript = (): string => `${scriptTag()}
               several = true;
             }
           });
+          // Hidden, its tick is kept and not used (the Save handler asks whether it is showing): a
+          // resource page unticked and ticked again brings its PDF back with the choice still made.
           label.hidden = !several;
-          if (!several) label.querySelector('input').checked = false;
           label.querySelector('[data-pdf-pages-label]').textContent =
             'Print multi-page PDFs in full at the end' + (unknown ? '' : ' (' + total + ' pages)');
         });
       }
+      // The resource pages marked for the export arrive in the preview as one section each. Each
+      // gets a checkbox, ticked to begin with: a page marked for the export usually goes out with
+      // it. What unticking one does to the preview — and so to Copy and Save as PDF — is
+      // public/preview-resources.js, loaded above this script, where it can be tested; this is
+      // only the boxes. A choice lasts across the modal's refetch, by page id, and no longer than
+      // the visit; "Open as a Page" carries it to the tab it opens (?off=…).
+      var Resources = window.PreviewResources;
+      function showResources(box, el) {
+        Resources.show(el, box._all, box._off);
+        var link = box.closest('.preview-actions').querySelector('[data-preview-page-link]');
+        if (link) link.setAttribute('href', Resources.pageHref(box._off));
+      }
+      function syncResources() {
+        document.querySelectorAll('[data-resource-options]').forEach(function (box) {
+          var el = document.getElementById(box.getAttribute('data-resource-options'));
+          if (!el) return;
+          box._all = Resources.adopt(el, box._all);
+          box._off = box._off || Resources.offFromSearch(location.search);
+          box.textContent = '';
+          Resources.pages(box._all).forEach(function (page) {
+            var label = document.createElement('label');
+            label.className = 'muted small';
+            var input = document.createElement('input');
+            input.type = 'checkbox';
+            input.checked = !box._off[page.id];
+            input.setAttribute('data-resource-toggle', page.id);
+            label.appendChild(input);
+            label.appendChild(document.createTextNode(' Include \u201c' + (page.title || 'Resource') + '\u201d'));
+            box.appendChild(label);
+          });
+          box.hidden = !box._all;
+          showResources(box, el);
+        });
+      }
+      // Before syncPdfOption, which counts the PDFs of the pages left in.
+      syncResources();
+      document.addEventListener('preview-updated', syncResources);
+      document.addEventListener('change', function (e) {
+        var input = e.target.closest('[data-resource-toggle]');
+        if (!input) return;
+        var box = input.closest('[data-resource-options]');
+        var el = document.getElementById(box.getAttribute('data-resource-options'));
+        if (!el) return;
+        box._off[input.getAttribute('data-resource-toggle')] = !input.checked;
+        showResources(box, el);
+        syncPdfOption();
+      });
       syncPdfOption();
       document.addEventListener('preview-updated', syncPdfOption);
       // "Include a link to the app" puts the line into the preview itself, so Copy and Save as PDF
@@ -2655,7 +2721,8 @@ const previewScript = (): string => `${scriptTag()}
             var holder = document.createElement('div');
             holder.innerHTML = data.html;
             if (!holder.firstChild) throw new Error('empty');
-            el.appendChild(holder.firstChild);
+            // Closes the announcements: above the resource pages, when any are included.
+            el.insertBefore(holder.firstChild, el.querySelector('[data-resources]'));
           })
           .catch(function () {
             box.checked = false;
@@ -2725,7 +2792,8 @@ export function richPreviewPage(preview: string, role: Role): string {
         <a class="btn small" href="/admin#content">← Dashboard</a>
       </div>
       <p class="muted small">The announcements members can see right now, as formatted text. Copy
-        it into a message or document, or save it as a PDF.</p>
+        it into a message or document, or save it as a PDF. A resource page marked to go out with
+        them follows, unless you untick it.</p>
       ${previewControls('preview-page-body')}
       <div id="preview-page-body" class="rendered preview-block">${preview}</div>
     </section>`,
@@ -3040,7 +3108,8 @@ ${columns(
         <button type="button" class="sheet-close" id="preview-modal-close" aria-label="Close">×</button>
         <h2 id="preview-modal-title">Preview &amp; Email</h2>
         <p class="muted small">What members see right now, as formatted text. Copy it into a
-          message or document, or save it as a PDF.</p>
+          message or document, or save it as a PDF. A resource page marked to go out with the
+          announcements follows them, unless you untick it.</p>
         ${previewControls('preview-modal-body', { pageLink: true })}
         <div id="preview-modal-body" class="rendered preview-block sheet-body">${data.preview}</div>
       </div>
@@ -3296,6 +3365,7 @@ ${columns(
             var link = body.querySelector('[data-app-link]');
             body.innerHTML = markup;
             if (link) body.appendChild(link);
+            // The listeners put the resource pages back after the link, less any unticked.
             document.dispatchEvent(new Event('preview-updated'));
           })
           .catch(function () {});
@@ -3917,7 +3987,7 @@ export function pageForm(opts: {
   /** A message from the redirect that created this page (`?msg=`). */
   flash?: string;
   /** What was submitted when a save was rejected — see `announcementForm`. */
-  draft?: Pick<PageRow, 'title' | 'body'> & { published: boolean | number };
+  draft?: Pick<PageRow, 'title' | 'body'> & { published: boolean | number; exportable: boolean | number };
   role?: Role | null;
 }): string {
   const p =
@@ -3959,6 +4029,13 @@ export function pageForm(opts: {
           <input type="checkbox" name="published" value="1" ${!p || p.published ? 'checked' : ''} />
           Published (visible on the Resources tab)
         </label>
+        <label class="checkbox">
+          <input type="checkbox" name="exportable" value="1" ${p?.exportable ? 'checked' : ''} />
+          Can go out with the announcements (the Preview's copy and PDF)
+        </label>
+        <p class="muted small" style="margin:0.25rem 0 0">Each time, the Preview lets you leave the
+          page out. An email is forwarded and kept, so tick this only for a page that can be read
+          outside the ward.</p>
 
         <div class="actions" style="margin-top:1rem">
           ${

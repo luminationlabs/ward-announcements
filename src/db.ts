@@ -192,7 +192,9 @@ const SCHEMA: string[] = [
   // Standing reference pages — the Resources tab. Shaped like an announcement minus the two
   // things that make an announcement an
   // announcement: no expiry (a page is current until someone edits it) and no place in the weekly
-  // digest. `published` keeps a half-written page off the public tab.
+  // digest. `published` keeps a half-written page off the public tab. `exportable` lets a page be
+  // added to the announcements preview (the copied email and its PDF): off unless someone turns it
+  // on, because the tab is behind the member gate and an email is forwarded and archived.
   `CREATE TABLE IF NOT EXISTS pages (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     title       TEXT NOT NULL,
@@ -200,7 +202,8 @@ const SCHEMA: string[] = [
     published   INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    sort_order  INTEGER NOT NULL DEFAULT 0             -- manual order (asc); lower = shown first
+    sort_order  INTEGER NOT NULL DEFAULT 0,            -- manual order (asc); lower = shown first
+    exportable  INTEGER NOT NULL DEFAULT 0             -- 1 = offered in the announcements preview and PDF
   )`,
 
   // Uploaded images, one row per stored object. The bytes live in the FileStore (a directory on
@@ -312,8 +315,9 @@ const SCHEMA: string[] = [
  * 10 — the `blocked_subscriptions` table (devices removed under Subscribers, so a launch cannot re-add them).
  * 11 — `attachments.thumb_key` (a PDF attachment's first-page thumbnail).
  * 12 — `attachments.page_count` (a PDF attachment's pages).
+ * 13 — `pages.exportable` (a resource page that may go out with the announcements preview and PDF).
  */
-const SCHEMA_VERSION = '12';
+const SCHEMA_VERSION = '13';
 
 /**
  * Columns an already-created table needs. `CREATE TABLE IF NOT EXISTS` cannot express one, so the
@@ -359,6 +363,11 @@ const MIGRATIONS: { table: string; column: string; sql: string }[] = [
     table: 'attachments',
     column: 'page_count',
     sql: `ALTER TABLE attachments ADD COLUMN page_count INTEGER`,
+  },
+  {
+    table: 'pages',
+    column: 'exportable',
+    sql: `ALTER TABLE pages ADD COLUMN exportable INTEGER NOT NULL DEFAULT 0`,
   },
 ];
 
@@ -748,8 +757,9 @@ export async function reorderAnnouncements(orderedIds: number[]): Promise<void> 
 //
 // The same shape as announcements without expiry: a title, a Markdown body, a publish flag and a
 // manual order. Kept as its own table rather than a `kind` column on announcements so that nothing
-// that iterates announcements — the weekly digest's "is there anything to send?", the email
-// preview, the expiry badges — can ever pick a page up by accident.
+// that iterates announcements — the weekly digest's "is there anything to send?", the expiry
+// badges — can ever pick a page up by accident. The email preview takes a page only when it is
+// marked `exportable` (and published), through `listExportablePages`.
 
 export interface PageRow {
   id: number;
@@ -759,20 +769,22 @@ export interface PageRow {
   created_at: string;
   updated_at: string;
   sort_order: number;
+  exportable: number;
 }
 
 const PAGE = {
   publicList: `SELECT * FROM pages WHERE published = 1 ORDER BY sort_order ASC, id ASC`,
+  exportList: `SELECT * FROM pages WHERE published = 1 AND exportable = 1 ORDER BY sort_order ASC, id ASC`,
   allList: `SELECT * FROM pages ORDER BY sort_order ASC, id ASC`,
   byId: `SELECT * FROM pages WHERE id = ?`,
   // New pages go to the *bottom*, unlike announcements: a resources list is read top-down as a
   // table of contents, and the newest page is rarely the most important one.
   insert: `
-    INSERT INTO pages (title, body, published, sort_order)
-    VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM pages))
+    INSERT INTO pages (title, body, published, exportable, sort_order)
+    VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM pages))
   `,
   update: `
-    UPDATE pages SET title = ?, body = ?, published = ?, updated_at = datetime('now') WHERE id = ?
+    UPDATE pages SET title = ?, body = ?, published = ?, exportable = ?, updated_at = datetime('now') WHERE id = ?
   `,
   delete: `DELETE FROM pages WHERE id = ?`,
   reorder: `UPDATE pages SET sort_order = ? WHERE id = ?`,
@@ -782,10 +794,19 @@ export interface PageInput {
   title: string;
   body: string;
   published: boolean;
+  exportable: boolean;
 }
 
 export async function listPublicPages(): Promise<PageRow[]> {
   return sql().all<PageRow>(PAGE.publicList);
+}
+
+/**
+ * The pages the announcements preview may carry: marked for it, and published — a page members
+ * cannot see on the tab is never sent to them by email instead.
+ */
+export async function listExportablePages(): Promise<PageRow[]> {
+  return sql().all<PageRow>(PAGE.exportList);
 }
 
 export async function listAllPages(): Promise<PageRow[]> {
@@ -797,12 +818,23 @@ export async function getPage(id: number): Promise<PageRow | undefined> {
 }
 
 export async function createPage(input: PageInput): Promise<number> {
-  const info = await sql().run(PAGE.insert, [input.title, input.body, input.published ? 1 : 0]);
+  const info = await sql().run(PAGE.insert, [
+    input.title,
+    input.body,
+    input.published ? 1 : 0,
+    input.exportable ? 1 : 0,
+  ]);
   return info.lastRowId;
 }
 
 export async function updatePage(id: number, input: PageInput): Promise<void> {
-  await sql().run(PAGE.update, [input.title, input.body, input.published ? 1 : 0, id]);
+  await sql().run(PAGE.update, [
+    input.title,
+    input.body,
+    input.published ? 1 : 0,
+    input.exportable ? 1 : 0,
+    id,
+  ]);
 }
 
 export async function deletePage(id: number): Promise<void> {

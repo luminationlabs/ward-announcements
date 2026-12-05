@@ -616,6 +616,10 @@ a.btn {
 .preview-options {
   gap: 0.35rem 1.25rem;
 }
+/* One checkbox per resource page, written by the preview's script: they sit in the row like the others. */
+.preview-resources:not([hidden]) {
+  display: contents;
+}
 .preview-options label {
   display: inline-flex;
   align-items: center;
