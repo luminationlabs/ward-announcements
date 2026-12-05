@@ -2557,7 +2557,7 @@ ${resources.map((page) => `<section data-export-page="${page.id}">\n${block(page
  * The "get the app" line the Preview's checkbox adds below the announcements, under a rule: a link that lets the
  * reader in, and the day it stops working so an old email explains itself. Inline-styled for the
  * same reason as the rest of the preview. `data-app-link` is how the dashboard script finds it and
- * how `public/preview-pdf.js` knows to set it as the PDF's closing block, beside a QR of the same link.
+ * how `public/preview-pdf.js` knows to set it as the PDF's closing panel, beside a QR of the same link.
  */
 export function appLinkHtml(link: { url: string; through: string | null }): string {
   const until = link.through

@@ -14,6 +14,10 @@ First public release. Everything described in [README.md](./README.md), [docs/DE
 
 - **A used invite link now says so.** The passkey invite page looked the same for a week after the link had been redeemed, and pressing Create Passkey again — the next Sunday, from the same bookmark — produced only a terse refusal, or on the phone that had redeemed it the browser's own. The page now checks the link as it loads: one already used says when, one expired or replaced says that, and each offers the sign-in page, where the passkey the link made gets them in.
 
+### Changed
+
+- **The app link in the announcements PDF is a panel.** The invitation that *Include a link to the app* adds was a line of text with a QR code hanging off the right margin. It is now a tinted panel: the QR on the left, and beside it the invitation as a heading (still the link), a line saying to scan the code or tap, and the day the link lapses. The copied text is unchanged.
+
 ### Added
 
 - **Resource pages in the announcements export.** A resource page has a new box, *Can go out with the announcements*, off by default. A page with it ticked (and published) follows the announcements in the Preview, under a "Resources" heading: after a rule in the copied text, and starting a new page in the PDF, after the link to the app when that is included. The Preview shows a checkbox for each such page, ticked to begin with, so one can be left out of a particular week's copy. **Schema:** `SCHEMA_VERSION` 13 adds `pages.exportable`; an older deployment migrates itself on the next visit, with nothing to do by hand.

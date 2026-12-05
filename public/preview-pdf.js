@@ -54,6 +54,13 @@
   // and a 5 MB PDF can be a 150-page handbook: enough of that would take a phone's tab down.
   var MAX_APPENDIX_PAGES = 30;
   var PDFJS = '/vendor/pdfjs/';
+  // The most room the app link's QR is given, in points. pdfmake draws a whole number of points
+  // per module (floor(fit / modules)), so the choice is really 1pt or 2pt a module, and at 1pt the
+  // code is too fine to scan from a printed page. A link is the ward's address plus a 43-character
+  // token: 37 to 45 modules for an address of up to about 75 characters, which this draws at 2pt
+  // (74 to 90pt across).
+  var APP_LINK_QR = 96;
+  var APP_LINK_FILL = '#eef2f7'; // the panel behind it: light enough to print as nearly white
   var HEADING_SIZE = { H1: 18, H2: 16, H3: 14, H4: 12, H5: 11, H6: 11 };
 
   function loadScript(src) {
@@ -628,21 +635,44 @@
       color: '#666',
       margin: [0, 0, 0, 10],
     });
-    // A link to the app closes the document, under a rule: the invitation on the left, a QR of the
-    // link on the right — for the reader who opened this on a computer or printed it, where there
-    // is nothing to tap. Unbreakable, so the rule and the QR never part company across a page.
+    // A link to the app closes the announcements, as a panel of its own: a QR of the link on the
+    // left — for the reader who opened this on a computer or printed it, where there is nothing
+    // to tap — and beside it the invitation as a heading (the link itself, for a reader on a
+    // phone), how to use either, and the day the link lapses. Tinted and unbreakable, so it reads
+    // as one thing and never parts company with its QR across a page. The words come from the
+    // preview's line (`appLinkHtml()`): its linked run is the heading, the rest the small print.
     var foot = [];
     if (invite) {
+      var lastLink = -1;
+      invite.runs.forEach(function (r, i) { if (r.link) lastLink = i; });
+      var heading = invite.runs.slice(0, lastLink + 1).map(function (r) { return Object.assign({}, r, { decoration: undefined }); });
+      var rest = trimRuns(invite.runs.slice(lastLink + 1).map(function (r, i) {
+        return Object.assign({}, r, i === 0 ? { text: r.text.replace(/^[.\s]+/, '') } : {});
+      }));
+      var words = [
+        { text: heading, fontSize: 13, bold: true, color: NAVY, lineHeight: 1.15, margin: [0, 0, 0, 4] },
+        { text: 'Scan the code with your phone\u2019s camera, or tap the line above.', fontSize: 10, color: '#333' },
+      ];
+      if (rest.length) words.push({ text: rest, fontSize: 9, color: '#666', margin: [0, 3, 0, 0] });
       foot.push({
         unbreakable: true,
-        margin: [0, 16, 0, 0],
-        stack: [
-          { canvas: [{ type: 'line', x1: 0, y1: 0, x2: CONTENT_WIDTH, y2: 0, lineWidth: 0.5, lineColor: '#bbb' }], margin: [0, 0, 0, 12] },
-          {
-            columns: [{ width: '*', text: invite.runs, fontSize: 10 }, { width: 'auto', qr: invite.href, fit: 96, eccLevel: 'M' }],
-            columnGap: 14,
-          },
-        ],
+        margin: [0, 18, 0, 0],
+        table: {
+          widths: ['auto', '*'],
+          body: [[
+            { qr: invite.href, fit: APP_LINK_QR, eccLevel: 'M', background: '#ffffff' },
+            { stack: words, verticalAlignment: 'middle' },
+          ]],
+        },
+        layout: {
+          fillColor: function () { return APP_LINK_FILL; },
+          hLineWidth: function () { return 0; },
+          vLineWidth: function () { return 0; },
+          paddingLeft: function (i) { return i === 0 ? 14 : 6; },
+          paddingRight: function () { return 14; },
+          paddingTop: function () { return 12; },
+          paddingBottom: function () { return 12; },
+        },
       });
     }
 

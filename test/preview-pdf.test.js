@@ -306,7 +306,7 @@ describe('the preview-to-PDF converter', () => {
     assert.equal(size(4000, 1), '2016x1', 'and never rounds away to nothing');
   });
 
-  test('the app link closes the document, under a rule and beside a QR of the same address', async () => {
+  test('the app link closes the document, as a panel with a QR of the same address', async () => {
     const { api } = load();
     const url = 'https://ward.example.org/#i=abc-DEF_123';
     const invite =
@@ -322,15 +322,29 @@ describe('the preview-to-PDF converter', () => {
     assert.equal(textOf(c[0]), 'Ward Announcements', 'the heading is as it was');
     assert.equal(textOf(c[2]), 'Ward Temple Day & Potluck');
     const foot = c[c.length - 1];
-    assert.equal(foot.unbreakable, true, 'the rule, the line and the QR stay on one page');
-    assert.equal(foot.stack[0].canvas[0].type, 'line', 'a rule sets it apart from the announcements');
-    const [text, qr] = foot.stack[1].columns;
-    assert.equal(textOf(text), 'Get these announcements on your phone each week. This link works through October 20.');
-    const linked = text.text.filter((r) => r.link);
-    assert.equal(linked.length, 1);
-    assert.equal(linked[0].text, 'Get these announcements on your phone each week');
-    assert.equal(linked[0].link, url, 'fragment intact');
+    assert.equal(foot.unbreakable, true, 'the words and the QR stay on one page');
+    assert.ok(foot.layout.fillColor(), 'a tinted panel sets it apart from the announcements');
+    assert.equal(foot.layout.hLineWidth() + foot.layout.vLineWidth(), 0, 'with no rules of its own');
+    const [qr, text] = foot.table.body[0];
     assert.equal(qr.qr, url, 'the QR is the same address');
+    // pdfmake draws floor(fit / modules) points a module; a link is 37 to 45 modules.
+    assert.ok(Math.floor(qr.fit / 45) >= 2, 'two points a module, so it scans from paper');
+    assert.equal(text.verticalAlignment, 'middle', 'the words sit beside the middle of the code');
+    const [heading, how, until] = text.stack;
+    assert.equal(textOf(heading), 'Get these announcements on your phone each week', 'the invitation heads it');
+    assert.equal(heading.text.length, 1);
+    assert.equal(heading.text[0].link, url, 'and is the link, fragment intact');
+    assert.ok(heading.bold && heading.fontSize > how.fontSize);
+    assert.match(textOf(how), /^Scan the code with your phone’s camera, or tap the line above\.$/u);
+    assert.equal(textOf(until), 'This link works through October 20.', 'the day it lapses, without the stray full stop');
+    assert.equal(text.stack.flatMap((part) => part.text).filter((r) => typeof r === 'object' && r.link).length, 1, 'one link');
+
+    // A link with no last day (none is minted that way today) is the panel without that line.
+    const open = await api.build(parse(`${PREVIEW}<p data-app-link><a href="${url}">Get these announcements on your phone each week</a>.</p>`), {
+      title: 'Ward Announcements',
+      loadImage: async () => null,
+    });
+    assert.equal(open.content[open.content.length - 1].table.body[0][1].stack.length, 2);
     assert.ok(!c.slice(0, -1).some((item) => /on your phone/u.test(textOf(item))), 'and it is said once');
   });
 
@@ -443,7 +457,7 @@ describe('the preview-to-PDF converter', () => {
     assert.equal(c[at].pageBreak, 'before');
     assert.equal(c[at].fontSize, 20, 'headed like the document');
     assert.equal(c[at].headlineLevel, 2);
-    assert.ok(c[at - 1].unbreakable && c[at - 1].stack[1].columns[1].qr, 'the app link closes the announcements, before the break');
+    assert.ok(c[at - 1].unbreakable && c[at - 1].table.body[0][0].qr, 'the app link closes the announcements, before the break');
     assert.equal(textOf(c[at - 2]), 'Body two.', 'and nothing of the resources is among them');
     assert.deepEqual(
       Array.from(c.slice(at + 1), (item) => textOf(item) || (item.image ? 'picture' : '?')),
@@ -680,7 +694,9 @@ describe('the PDF itself, through the real pdfmake and read back with the real p
       'Body two.',
       'Farewell',
       'Bring a dish',
-      'Get these announcements on your phone each week. This link works through October 20.',
+      'Get these announcements on your phone each week',
+      'Scan the code with your phone’s camera, or tap the line above.',
+      'This link works through October 20.',
     ]) {
       assert.ok(page.text.includes(said), `the page says "${said}" — it reads: ${page.text}`);
     }
