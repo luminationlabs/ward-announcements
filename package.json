@@ -41,21 +41,21 @@
     "better-sqlite3": "^13.2.0",
     "croner": "^11.0.1",
     "dotenv": "^18.0.10",
-    "hono": "^4.13.22",
+    "hono": "^4.13.23",
     "markdown-it": "^15.0.3",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261125.1",
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@simplewebauthn/browser": "^14.0.0",
-    "@tiptap/core": "^3.35.0",
-    "@tiptap/extension-text-align": "^3.35.0",
+    "@tiptap/core": "^3.35.1",
+    "@tiptap/extension-text-align": "^3.35.1",
     "@tiptap/extensions": "^3.32.0",
-    "@tiptap/pm": "^3.35.0",
-    "@tiptap/starter-kit": "^3.35.0",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/markdown-it": "^14.1.2",
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "@types/qrcode": "^1.5.5",
     "esbuild": "^0.28.2",
     "pdfjs-dist": "^6.5.438",
@@ -63,7 +63,7 @@
     "prosemirror-markdown": "^1.14.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "wrangler": "^4.168.0"
+    "wrangler": "^4.170.0"
   },
   "cloudflare": {
     "bindings": {
