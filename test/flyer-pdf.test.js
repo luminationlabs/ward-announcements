@@ -265,7 +265,7 @@ describe('fonts', () => {
     const storage = { 'Roboto-Regular.ttf': 'regular bytes', 'Roboto-Medium.ttf': 'medium bytes' };
     const added = [];
     const pdfMake = {
-      virtualfs: {
+      sharedVirtualfs: {
         existsSync: (n) => n in storage,
         readFileSync: (n) => { if (!(n in storage)) throw new Error(`no ${n}`); return storage[n]; },
         writeFileSync: (n, data) => { storage[n] = data; },
@@ -278,6 +278,27 @@ describe('fonts', () => {
     assert.deepEqual(added, [{ FlyerRoboto: { normal: 'Roboto-Regular', bold: 'Roboto-Medium', italics: 'Roboto-Regular', bolditalics: 'Roboto-Medium' } }]);
     flyer.registerFonts(pdfMake); // a second press is harmless
     assert.equal(added.length, 2);
+  });
+
+  // The mock above cannot notice pdfmake renaming its file system (0.3.15 did: `virtualfs` became
+  // `sharedVirtualfs`, and every flyer failed in the browser while this suite passed). So: the real
+  // pdfmake, its file system seeded the way vfs_fonts.js seeds the browser's, and a flyer rendered
+  // with nothing but the family registerFonts() sets up.
+  test('registerFonts works on the real pdfmake, and a flyer renders from what it registers', async () => {
+    const flyer = load();
+    const pdfmake = require('pdfmake');
+    const vfs = pdfmake.sharedVirtualfs;
+    assert.ok(vfs, 'pdfmake exposes the file system registerFonts writes to');
+    for (const file of ['Roboto-Regular.ttf', 'Roboto-Medium.ttf']) {
+      if (!vfs.existsSync(file)) vfs.writeFileSync(file, readFileSync(FONTS + file));
+    }
+    flyer.registerFonts(pdfmake);
+    assert.ok(vfs.existsSync('Roboto-Regular') && vfs.existsSync('Roboto-Medium'));
+    pdfmake.setLocalAccessPolicy(() => false);
+    pdfmake.setUrlAccessPolicy(() => false);
+    const pdf = Buffer.from(await pdfmake.createPdf(structuredClone(flyer.build(WARD, 'half'))).getBuffer()).toString('latin1');
+    assert.match(pdf, /^%PDF-/);
+    assert.match(pdf, /\/BaseFont \/[A-Z]{6}\+Roboto-Medium/);
   });
 
   test("those names are the fonts' own PostScript names", () => {
@@ -293,7 +314,7 @@ describe('download', () => {
     const fetched = [];
     const pdfMake = {
       createPdf: (doc) => ({ download: async (name) => made.push({ doc, name }) }),
-      virtualfs: { existsSync: () => true },
+      sharedVirtualfs: { existsSync: () => true },
       addFonts() {},
     };
     const flyer = load({

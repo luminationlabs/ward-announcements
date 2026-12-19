@@ -12,6 +12,7 @@ First public release. Everything described in [README.md](./README.md), [docs/DE
 
 ### Fixed
 
+- **The printable flyer downloads again.** Since pdfmake 0.3.15, both Printable Flyer buttons said "Could not make the flyer" in every browser: that release renamed the file system the flyer registers its fonts in. The flyer now uses the new name, and its tests run against the real pdfmake, so a future rename fails there rather than on the dashboard.
 - **A used invite link now says so.** The passkey invite page looked the same for a week after the link had been redeemed, and pressing Create Passkey again — the next Sunday, from the same bookmark — produced only a terse refusal, or on the phone that had redeemed it the browser's own. The page now checks the link as it loads: one already used says when, one expired or replaced says that, and each offers the sign-in page, where the passkey the link made gets them in.
 
 ### Changed

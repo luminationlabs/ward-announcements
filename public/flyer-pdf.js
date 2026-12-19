@@ -557,11 +557,15 @@
    *
    * pdfkit does find a font it has already opened, by the font's PostScript name. So the family
    * the SVG names, FlyerRoboto, lists its files under exactly those names (`Roboto-Medium`), copied
-   * in pdfmake's virtual file system from the `.ttf` entries vfs_fonts.js installed; `build()`
+   * in pdfmake's shared virtual file system from the `.ttf` entries vfs_fonts.js installed; `build()`
    * then has pdfmake open both weights before any SVG is drawn.
    */
   function registerFonts(pdfMake) {
-    var vfs = pdfMake.virtualfs;
+    // pdfmake 0.3.15 renamed the instance's file system `sharedVirtualfs` (each document now gets
+    // its own layered on top); 0.3.14 and earlier called it `virtualfs`. The old name alone threw
+    // in a browser and broke every flyer — test/flyer-pdf.test.js now runs this on the real pdfmake.
+    var vfs = pdfMake.sharedVirtualfs || pdfMake.virtualfs;
+    if (!vfs) throw new Error('pdfmake has no virtual file system to register the fonts in');
     Object.keys(FONT_FILES).forEach(function (weight) {
       var name = FONT_FILES[weight];
       if (!vfs.existsSync(name)) vfs.writeFileSync(name, vfs.readFileSync(name + '.ttf'));
