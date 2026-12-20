@@ -738,6 +738,7 @@ describe('the member access card', () => {
       const card = page.slice(page.indexOf('<h2>Share With Members</h2>'));
       assert.match(card, /data-flyer-pdf="half"/u, `${as} gets the half-letter flyer`);
       assert.match(card, /data-flyer-pdf="two-up"/u, `${as} gets the two-per-sheet flyer`);
+      assert.match(card, /data-flyer-pdf="poster"/u, `${as} gets the poster`);
       assert.match(page, /<script src="\/flyer-pdf.js" defer>/u, 'the dashboard loads the flyer script');
 
       const res = await req('/admin/flyer.json', { as });

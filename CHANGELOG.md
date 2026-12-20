@@ -10,6 +10,10 @@ What changes from one version to the next, newest first, in the style of [Keep a
 
 First public release. Everything described in [README.md](./README.md), [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) is in it; `SCHEMA_VERSION` is 13.
 
+### Added
+
+- **A one-page poster for a bulletin board.** The Printable Flyer menu now has a third choice, *Poster*: a single Letter page with the QR code 90 mm across and three steps that work on any phone (scan the code, follow the Weekly Notifications box, turn on notifications). A footer shows the ward's own home-screen icon, so members who already have the app know what to look for. It leaves out each platform's own steps because the page the code opens already shows them for the phone in hand. Anyone who can see the board can get in, so it belongs inside the building.
+
 ### Fixed
 
 - **The printable flyer downloads again.** Since pdfmake 0.3.15, both Printable Flyer buttons said "Could not make the flyer" in every browser: that release renamed the file system the flyer registers its fonts in. The flyer now uses the new name, and its tests run against the real pdfmake, so a future rename fails there rather than on the dashboard.

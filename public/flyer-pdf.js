@@ -10,6 +10,9 @@
  * Each copy is turned a quarter-turn on the portrait sheet, so both halves print the same way up
  * after the cut.
  *
+ * And a **poster**: one Letter page for a bulletin board, the QR code large and three steps that
+ * suit any phone (`posterPage()`), since the page the code opens gives each phone its own.
+ *
  * Every page is one SVG drawn by pdfmake's `svg` node (svg-to-pdfkit), not pdfmake's flowing text:
  * the flyer is a fixed design whose every line has its place, and an SVG group is the only thing in
  * pdfmake that can be rotated for the two-per-sheet layout. The copy is still real, selectable text
@@ -430,6 +433,93 @@
     );
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // The poster, drawn on a 215.9 × 279.4 mm letter page
+
+  /** A wrapped paragraph, each line centred on `cx`. */
+  function centredPara(cx, y, size, width, runs, o) {
+    o = o || {};
+    var leading = size * (o.lineHeight || 1.4);
+    return wrap(runs, size, width)
+      .map(function (line, i) {
+        var w = line.reduce(function (sum, r) { return sum + measure(r.text, size, r.bold); }, 0);
+        return text(round(cx - w / 2), round(y + i * leading), size, line, o);
+      })
+      .join('');
+  }
+
+  /** One of the poster's three steps: a navy disc, a heading and its copy, centred on `cx`. */
+  function posterStep(n, cx, heading, copy) {
+    return (
+      '<circle cx="' + cx + '" cy="216" r="5.4" fill="' + NAVY + '"/>' +
+      text(cx, 218.1, 5.8, String(n), { bold: true, heavy: 0.1, fill: '#ffffff', anchor: 'middle' }) +
+      text(cx, 230, 4.6, heading, { bold: true, heavy: 0.08, anchor: 'middle' }) +
+      centredPara(cx, 237, 3.4, 62, copy, { lineHeight: 1.38 })
+    );
+  }
+
+  /**
+   * "Already have it?" beside the ward's own home-screen icon, the pair centred on `cx`: the icon is
+   * what to look for. `d.icon` is the PNG as a data URL (`download()` fetches it); without one the
+   * line stands alone. Clipped to iOS's rounded square, as the home screen shows it.
+   */
+  function posterFooter(cx, d) {
+    var size = 3.6;
+    var runs = [['Already have it? Look for the '], [d.shortName, true], [' icon on your home screen.']];
+    if (!d.icon) return centredPara(cx, 263.2, size, 186, runs);
+    var icon = 12;
+    var gap = 4;
+    var room = 186 - icon - gap;
+    var textW = Math.min(room, runs.reduce(function (sum, run) { return sum + measure(run[0], size, run[1]); }, 0));
+    var left = round(cx - (icon + gap + textW) / 2);
+    var y = 256;
+    var box = 'x="' + left + '" y="' + y + '" width="' + icon + '" height="' + icon + '"';
+    return (
+      '<defs><clipPath id="clip-poster-icon"><rect ' + box + ' rx="' + round(icon * 0.2237) + '"/></clipPath></defs>' +
+      '<g clip-path="url(#clip-poster-icon)"><image ' + box + ' href="' + d.icon + '"/></g>' +
+      para(round(left + icon + gap), 263.2, size, room, runs)
+    );
+  }
+
+  /**
+   * One sheet for a bulletin board: the QR code large, and the same three steps for every phone.
+   * It can be generic because the page it opens is not: the member page's Weekly Notifications box
+   * reads the phone and browser (public/install.js) and walks each one through its own steps —
+   * adding to the home screen first on an iPhone, straight to Enable Notifications on Android.
+   */
+  function posterPage(d) {
+    var cx = LETTER.w / 2;
+    var name = String(d.wardName || '').toUpperCase();
+    var nameSize = fitSize(name, 5.2, 178, true, 1.6);
+    var nameSpacing = round(1.6 * (nameSize / 5.2));
+    var qrBox = 90;
+    var qrX = round(cx - qrBox / 2);
+    var qrY = 92;
+    var col = 66; // the steps' column pitch
+    return (
+      '<rect x="10" y="10" width="195.9" height="50" fill="' + NAVY + '"/>' +
+      '<rect x="10" y="60" width="195.9" height="0.9" fill="' + GOLD + '"/>' +
+      text(19, 27, 10.6, 'Ward Announcements &', { bold: true, heavy: 0.2, fill: '#ffffff' }) +
+      text(19, 39.6, 10.6, 'Sacrament Meeting Program', { bold: true, heavy: 0.2, fill: '#ffffff' }) +
+      text(19.4, 51.5, nameSize, name, { bold: true, fill: GOLD, spacing: nameSpacing }) +
+
+      centredPara(cx, 78, 7.4, 180, [['Get the program and announcements on your phone', true]], { heavy: 0.12 }) +
+
+      '<rect x="' + round(qrX - 4) + '" y="' + (qrY - 4) + '" width="' + (qrBox + 8) + '" height="' + (qrBox + 8) + '" rx="4" fill="none" stroke="' + GOLD + '" stroke-width="0.9"/>' +
+      qrCode(d.qr, qrX, qrY, qrBox) +
+      text(cx, 196, 5.4, "Scan the code with your phone's camera", { bold: true, heavy: 0.08, anchor: 'middle' }) +
+      text(cx, 203, 4.2, 'Works on iPhone and Android', { fill: MUTED, anchor: 'middle' }) +
+
+      '<rect x="30" y="207" width="155.9" height="0.5" fill="' + GOLD + '"/>' +
+      posterStep(1, cx - col, 'Scan the code', [['Tap the link that pops up. The page opens in your browser.']]) +
+      posterStep(2, cx, 'Follow the steps', [['The '], ['Weekly Notifications', true], [' box near the top of the page shows the steps for your phone.']]) +
+      posterStep(3, cx + col, 'Turn on notifications', [['Tap '], ['Enable Notifications', true], [', then '], ['Allow', true], ['. A notification comes on Sunday mornings with the latest announcements.']]) +
+
+      '<rect x="10" y="253.5" width="195.9" height="17" rx="2" fill="' + PANEL + '"/>' +
+      posterFooter(cx, d)
+    );
+  }
+
   function svgDoc(wPt, hPt, wMm, hMm, body) {
     return (
       '<svg xmlns="http://www.w3.org/2000/svg" width="' + wPt + '" height="' + hPt + '" viewBox="0 0 ' + wMm + ' ' + hMm + '">' +
@@ -501,8 +591,9 @@
     return plain.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ward';
   }
 
-  /** `<home-screen-name>-flyer.pdf`, or `…-flyer-2-per-sheet.pdf` for the two-per-sheet layout. */
+  /** `<home-screen-name>-flyer.pdf`, `…-flyer-2-per-sheet.pdf` for two per sheet, `…-poster.pdf`. */
   function fileName(shortName, layout) {
+    if (layout === 'poster') return slug(shortName) + '-poster.pdf';
     return slug(shortName) + '-flyer' + (layout === 'two-up' ? '-2-per-sheet' : '') + '.pdf';
   }
 
@@ -511,20 +602,25 @@
 
   /**
    * The pdfmake document. `data` is `/admin/flyer.json`: `wardName`, `shortName`, `link` and `qr`
-   * (the module matrix as strings of 0 and 1). `layout` is 'half' (default) or 'two-up'.
+   * (the module matrix as strings of 0 and 1), plus — for the poster — `icon`, the home-screen icon
+   * as a PNG data URL. `layout` is 'half' (default), 'two-up' or 'poster'.
    */
   function build(data, layout) {
     var d = {
       wardName: data.wardName || '',
       shortName: data.shortName || data.wardName || '',
       qr: data.qr || [],
+      icon: /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.icon || '') ? data.icon : '',
       domain: displayDomain(hostOf(data.link)),
     };
-    var sides = [iphoneSide(d), androidSide(d)];
+    var poster = layout === 'poster';
+    var sides = poster ? [posterPage(d)] : [iphoneSide(d), androidSide(d)];
     var twoPerSheet = layout === 'two-up';
-    var page = twoPerSheet ? LETTER : HALF;
+    var page = twoPerSheet || poster ? LETTER : HALF;
     var content = sides.map(function (side, i) {
-      var svg = twoPerSheet ? twoUp(side) : svgDoc(HALF.wPt, HALF.hPt, HALF.w, HALF.h, side);
+      var svg = poster
+        ? svgDoc(LETTER.wPt, LETTER.hPt, LETTER.w, LETTER.h, side)
+        : twoPerSheet ? twoUp(side) : svgDoc(HALF.wPt, HALF.hPt, HALF.w, HALF.h, side);
       var node = { svg: svg, width: page.wPt, height: page.hPt };
       if (i > 0) node.pageBreak = 'before';
       return node;
@@ -576,6 +672,35 @@
     return pdfMake;
   }
 
+  // The poster's home-screen icon: the 512 px one, sharp at 12 mm. Served outside the member gate,
+  // like every icon. Should it not come, the poster goes without it rather than failing.
+  var ICON = '/icons/icon-512.png';
+
+  var PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+  /**
+   * `ICON` as a PNG data URL, or '' when it cannot be had. The bytes must open with PNG's
+   * signature: a page served in its place with a 200 (a proxy's, say) would otherwise reach pdfmake,
+   * which throws on an image it cannot read and takes the whole poster with it.
+   */
+  function iconDataUrl() {
+    return fetch(ICON, { credentials: 'same-origin' })
+      .then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('icon ' + r.status);
+        return r.arrayBuffer();
+      })
+      .then(function (buf) {
+        var bytes = new Uint8Array(buf);
+        for (var j = 0; j < PNG_SIGNATURE.length; j++) {
+          if (bytes[j] !== PNG_SIGNATURE[j]) throw new Error('icon is not a PNG');
+        }
+        var bin = '';
+        for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return 'data:image/png;base64,' + btoa(bin);
+      })
+      .catch(function () { return ''; });
+  }
+
   function download(layout, opts) {
     opts = opts || {};
     var status = opts.onStatus || function () {};
@@ -585,11 +710,13 @@
     status(fresh ? 'Downloading the PDF tools (a few MB, first time only)…' : 'Preparing the flyer…');
     var details = fetch('/admin/flyer.json', { credentials: 'same-origin', headers: { accept: 'application/json' } })
       .then(function (r) { if (!r.ok || r.redirected) throw new Error('flyer details ' + r.status); return r.json(); });
-    return Promise.all([details, loader()]).then(function (got) {
+    var icon = layout === 'poster' ? iconDataUrl() : Promise.resolve('');
+    return Promise.all([details, loader(), icon]).then(function (got) {
       status('Building the flyer…');
-      var name = fileName(got[0].shortName, layout);
+      var data = Object.assign({}, got[0], { icon: got[2] });
+      var name = fileName(data.shortName, layout);
       var pdfMake = registerFonts(got[1]);
-      return Promise.resolve(pdfMake.createPdf(build(got[0], layout)).download(name)).then(function () { return name; });
+      return Promise.resolve(pdfMake.createPdf(build(data, layout)).download(name)).then(function () { return name; });
     });
   }
 

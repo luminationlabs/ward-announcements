@@ -42,6 +42,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 const LINK = 'https://example2nd.example.org/#code=abcd-efgh-jkmn-pqrs';
 const WARD = { wardName: 'Example 2nd Ward', shortName: 'Example 2nd', link: LINK, qr: matrix(LINK) };
+const ICON_PNG = readFileSync(new URL('../public/icons/icon-512.png', import.meta.url));
+const ICON = 'data:image/png;base64,' + ICON_PNG.toString('base64');
 
 /** Every string drawn as text in an SVG, entities decoded. */
 function textsOf(svg) {
@@ -188,12 +190,75 @@ describe('the two-per-sheet flyer', () => {
   });
 });
 
+describe('the poster', () => {
+  const flyer = load();
+  const doc = flyer.build(WARD, 'poster');
+  const svg = () => pages(doc)[0].svg;
+
+  test('is one portrait letter page, one SVG filling it', () => {
+    assert.deepEqual(plain(doc.pageSize), { width: 612, height: 792 });
+    assert.equal(pages(doc).length, 1);
+    assert.match(svg(), /^<svg [^>]*width="612" height="792" viewBox="0 0 215\.9 279\.4">/);
+    assert.doesNotMatch(svg(), /rotate\(/, 'not the two-per-sheet layout');
+  });
+
+  test("carries the ward's names and the steps for any phone, and no platform's own steps", () => {
+    const texts = textsOf(svg());
+    assert.ok(texts.includes('EXAMPLE 2ND WARD'));
+    assert.ok(texts.includes('Example 2nd'), 'the home-screen name in the footer');
+    const all = texts.join(' ');
+    for (const words of ['Get the program and announcements on your phone', "Scan the code with your phone's camera", 'Works on iPhone and Android', 'Scan the code', 'Follow the steps', 'Weekly Notifications', 'Turn on notifications', 'Enable Notifications']) {
+      assert.ok(all.includes(words), words);
+    }
+    for (const words of ['Safari', 'View More', 'iOS 27', 'Install anyway']) assert.ok(!all.includes(words), `no ${words}`);
+    assert.doesNotMatch(svg(), /oneward\.org/i);
+  });
+
+  test('draws the QR code module for module, 90 mm square', () => {
+    assert.deepEqual(qrFromSvg(svg(), WARD.qr.length), WARD.qr);
+    assert.match(svg(), /<rect x="62\.95" y="92" width="90" height="90" fill="#ffffff"\/>/);
+  });
+
+  test('a long ward name is shrunk to the masthead rather than run past it', () => {
+    const long = flyer.build({ ...WARD, wardName: 'Saint George Little Valley Twenty-Second Ward (Spanish)' }, 'poster');
+    const name = /<text x="19\.4" y="51\.5" [^>]*font-size="([0-9.]+)"[^>]*letter-spacing="([0-9.]+)"[^>]*>([^<]*)</.exec(pages(long)[0].svg);
+    assert.ok(name && Number(name[1]) < 5.2, 'set smaller');
+    assert.ok(flyer.measure(name[3], Number(name[1]), true, Number(name[2])) <= 178.01);
+  });
+
+  test("the footer shows the ward's home-screen icon beside it, rounded like the home screen's", () => {
+    const withIcon = pages(flyer.build({ ...WARD, icon: ICON }, 'poster'))[0].svg;
+    assert.equal(withIcon.match(/<image /g)?.length, 1);
+    assert.ok(withIcon.includes(`href="${ICON}"`));
+    // svg-to-pdfkit ignores a clip-path on the <image> itself: it has to be on a group around it.
+    assert.match(withIcon, /<g clip-path="url\(#clip-poster-icon\)"><image [^>]*\/><\/g>/);
+    assert.match(withIcon, /<clipPath id="clip-poster-icon"><rect [^>]*rx="2\.68"\/><\/clipPath>/);
+    assert.ok(textsOf(withIcon).join(' ').includes('Already have it? Look for the'));
+  });
+
+  test('without an icon, or with anything but a PNG data URL, the footer is the line alone', () => {
+    assert.doesNotMatch(svg(), /<image /);
+    for (const icon of ['https://tracker.example/x.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,AAAA" onload="x']) {
+      assert.doesNotMatch(pages(flyer.build({ ...WARD, icon }, 'poster'))[0].svg, /<image /, icon);
+    }
+  });
+
+  test('pdfmake renders it as one letter page, the icon embedded', async () => {
+    const pdf = await render(doc);
+    assert.match(pdf, /\/Count 1\b/);
+    assert.equal(pdf.match(/\/MediaBox \[0 0 612 792\]/g)?.length, 1);
+    const withIcon = await render(flyer.build({ ...WARD, icon: ICON }, 'poster'));
+    assert.match(withIcon, /\/Subtype \/Image/);
+  });
+});
+
 describe('names', () => {
   const flyer = load();
 
   test('the file is named for the home-screen name', () => {
     assert.equal(flyer.fileName('Example 2nd', 'half'), 'example-2nd-flyer.pdf');
     assert.equal(flyer.fileName('Example 2nd', 'two-up'), 'example-2nd-flyer-2-per-sheet.pdf');
+    assert.equal(flyer.fileName('Example 2nd', 'poster'), 'example-2nd-poster.pdf');
     assert.equal(flyer.fileName('  Élan!! ', 'half'), 'elan-flyer.pdf');
     assert.equal(flyer.fileName('', 'half'), 'ward-flyer.pdf');
   });
@@ -334,6 +399,45 @@ describe('download', () => {
     assert.equal(made[0].name, name);
     assert.deepEqual(plain(made[0].doc.pageSize), { width: 612, height: 792 });
     assert.ok(statuses.length >= 2, 'it says what is taking the time');
+  });
+
+  test('the poster fetches the home-screen icon too, and goes without it when it does not come', async () => {
+    const html = new TextEncoder().encode('<!doctype html><title>Sign in to the Wi-Fi</title>');
+    const answers = {
+      png: { ok: true, redirected: false, arrayBuffer: async () => new Uint8Array(ICON_PNG).buffer },
+      missing: { ok: false, status: 404 },
+      // Something else served in its place with a 200: pdfmake would throw on it, failing the poster.
+      'not a png': { ok: true, redirected: false, arrayBuffer: async () => html.buffer },
+      redirected: { ok: true, redirected: true, arrayBuffer: async () => new Uint8Array(ICON_PNG).buffer },
+    };
+    for (const [what, answer] of Object.entries(answers)) {
+      const iconOk = what === 'png';
+      const made = [];
+      const fetched = [];
+      const pdfMake = {
+        createPdf: (doc) => ({ download: async (name) => made.push({ doc, name }) }),
+        sharedVirtualfs: { existsSync: () => true },
+        addFonts() {},
+      };
+      const flyer = load({
+        window: { PreviewPdf: { ensurePdfMake: async () => pdfMake } },
+        globals: {
+          btoa,
+          fetch: async (url) => {
+            fetched.push(url);
+            if (url === '/icons/icon-512.png') {
+              return answer;
+            }
+            return { ok: true, redirected: false, json: async () => WARD };
+          },
+        },
+      });
+      assert.equal(await flyer.download('poster'), 'example-2nd-poster.pdf');
+      assert.deepEqual(fetched.sort(), ['/admin/flyer.json', '/icons/icon-512.png']);
+      const svg = made[0].doc.content.find((n) => n.svg).svg;
+      if (iconOk) assert.ok(svg.includes(`href="${ICON}"`), 'the icon, byte for byte');
+      else assert.doesNotMatch(svg, /<image /, what);
+    }
   });
 
   test('a signed-out dashboard (the fetch redirected to the login) fails rather than printing nothing', async () => {

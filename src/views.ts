@@ -1560,7 +1560,8 @@ function sendRow(s: SendHistoryRow): string {
  * The printable "get the app" flyer: iPhone steps on one side, Android on the other, with this
  * ward's name, home-screen name, QR code and domain. Built in the browser by `public/flyer-pdf.js`
  * (pdfmake, loaded on the first press) from `/admin/flyer.json`; shown wherever the QR is, since it
- * needs the same absolute share link. One button, opening the choice of two layouts.
+ * needs the same absolute share link. One button, opening the choice of three layouts: the two
+ * flyer layouts, and a one-page poster for a bulletin board.
  */
 function flyerMenu(): string {
   return `<span class="flyer" data-flyer>
@@ -1569,6 +1570,7 @@ function flyerMenu(): string {
               <div class="menu">
                 <button type="button" class="menu-item" data-flyer-pdf="half">Half-Letter<span class="menu-note">Two 5½ × 8½ in pages</span></button>
                 <button type="button" class="menu-item" data-flyer-pdf="two-up">Two per Sheet<span class="menu-note">Letter paper, cut in half</span></button>
+                <button type="button" class="menu-item" data-flyer-pdf="poster">Poster<span class="menu-note">One Letter page, for a bulletin board</span></button>
               </div>
             </details>
             <span class="spinner" data-flyer-spinner hidden aria-hidden="true"></span>
@@ -1620,7 +1622,7 @@ function shareGroup(access: AccessData): string {
             }
             <span class="copy-status" data-copy-link-status role="status" aria-live="polite"></span>
           </div>
-          <p class="share-warn">Hand it out person to person. Don't post it anywhere public.</p>
+          <p class="share-warn">Share it only with the ward. Don't post it online.</p>
         </div>
       </div>${
         access.qrSvg
@@ -1636,7 +1638,10 @@ function shareGroup(access: AccessData): string {
           gate is what keeps members' names and other information from circulating beyond the ward.</p>
           <p>The QR code says the same thing: PNG to drop into a flyer, a slide or a text message; SVG to
           print, as it stays sharp at any size. The printable flyer adds step-by-step install
-          instructions, iPhone on one side and Android on the other.</p>
+          instructions, iPhone on one side and Android on the other. The poster is a single Letter page with a
+          large QR code and three steps that suit any phone, for a bulletin board inside the building.
+          Anyone who can see the board can get in, and a photo of it works as well as the board, so
+          issue a new code if one gets passed around.</p>
           <p>Members can also pass the app along from their own phone: the <strong>Share With
           Someone</strong> button on the announcements page hands out a link that stops working after
           ${access.inviteTtlDays} days. There's no limit on how many people use it in that window, and
