@@ -251,6 +251,114 @@ describe('deleting', () => {
   });
 });
 
+describe('putting images in order', () => {
+  let announcementId;
+  let a, b, c;
+
+  const reorder = (ids) => req('/admin/attachments/reorder', { as: 'admin', method: 'POST', json: { ids } });
+  const memberUrls = async (id) => {
+    const { announcements } = await (await req('/api/announcements', { as: 'member' })).json();
+    return announcements.find((x) => x.id === id).images.map((i) => i.url);
+  };
+  /** The ids of the editor's Images list, in the order the page draws them. */
+  const editorIds = async (id) => {
+    const html = await (await req(`/admin/announcements/${id}/edit`, { as: 'admin' })).text();
+    return [...html.matchAll(/<li class="attachment" data-attachment="(\d+)"/g)].map((m) => Number(m[1]));
+  };
+
+  before(async () => {
+    await login();
+    await unlockMember(req, 'member');
+    announcementId = await newAnnouncement('Three flyers');
+    a = await (await upload(announcementId)).json();
+    b = await (await upload(announcementId)).json();
+    c = await (await upload(announcementId)).json();
+  });
+
+  test('until someone drags them, images come out in the order they were added', async () => {
+    assert.deepEqual(await memberUrls(announcementId), [a.url, b.url, c.url]);
+    assert.deepEqual(await editorIds(announcementId), [a.id, b.id, c.id]);
+  });
+
+  test('the editor loads what it needs to drag them', async () => {
+    const html = await (await req(`/admin/announcements/${announcementId}/edit`, { as: 'admin' })).text();
+    assert.match(html, /<script src="\/vendor\/sortable\.min\.js"><\/script>/);
+    assert.match(html, /id="attachment-reorder-hint" hidden/);
+  });
+
+  test('a saved order is the order members and the editor get', async () => {
+    assert.equal((await reorder([c.id, a.id, b.id])).status, 200);
+    assert.deepEqual(await memberUrls(announcementId), [c.url, a.url, b.url]);
+    assert.deepEqual(await editorIds(announcementId), [c.id, a.id, b.id]);
+  });
+
+  test('an image added after a reorder goes last', async () => {
+    const d = await (await upload(announcementId)).json();
+    assert.deepEqual(await memberUrls(announcementId), [c.url, a.url, b.url, d.url]);
+    await req(`/admin/attachments/${d.id}`, { as: 'admin', method: 'DELETE' });
+  });
+
+  test("a list cannot move another announcement's images", async () => {
+    const otherId = await newAnnouncement('Somebody else');
+    const x = await (await upload(otherId)).json();
+    const y = await (await upload(otherId)).json();
+    // The owner is the first id's; the stray ids from the other announcement are ignored.
+    assert.equal((await reorder([b.id, y.id, x.id, a.id, c.id])).status, 200);
+    assert.deepEqual(await memberUrls(otherId), [x.url, y.url], 'the other announcement is as it was');
+    assert.deepEqual(await memberUrls(announcementId), [b.url, a.url, c.url]);
+  });
+
+  test('images a list leaves out follow the ones it names, in the order they had', async () => {
+    const id = await newAnnouncement('Drawn before the last upload');
+    const p = await (await upload(id)).json();
+    const q = await (await upload(id)).json();
+    const r = await (await upload(id)).json();
+    // A page drawn before `r` was added (in another tab) saves an order that does not name it.
+    assert.equal((await reorder([q.id, q.id, p.id])).status, 200, 'a repeated id is counted once');
+    assert.deepEqual(await memberUrls(id), [q.url, p.url, r.url]);
+    assert.equal((await reorder([r.id])).status, 200);
+    assert.deepEqual(await memberUrls(id), [r.url, q.url, p.url]);
+  });
+
+  test('a list that is not a list of ids is refused', async () => {
+    for (const ids of [undefined, [], 'nope', [a.id, 'x'], [1.5], Array.from({ length: 51 }, (_, i) => i + 1)]) {
+      assert.equal((await reorder(ids)).status, 400, JSON.stringify(ids));
+    }
+    assert.equal((await reorder([99999999])).status, 404, 'an id nothing has');
+  });
+
+  test('a stranger cannot reorder', async () => {
+    const res = await req('/admin/attachments/reorder', { method: 'POST', json: { ids: [a.id, b.id, c.id] } });
+    assert.equal(res.status, 302, 'requireAuth redirects to the login page');
+    assert.deepEqual(await memberUrls(announcementId), [b.url, a.url, c.url]);
+  });
+
+  test('a new announcement keeps the order its form had', async () => {
+    const pending = async () => {
+      const data = new FormData();
+      data.append('owner_type', 'announcement');
+      data.append('owner_id', '');
+      data.append('file', new Blob([PNG_1X1], { type: 'image/png' }), 'pending.png');
+      return (await req('/admin/attachments', { as: 'admin', method: 'POST', formData: data })).json();
+    };
+    const first = await pending();
+    const second = await pending();
+    const third = await pending();
+    // Not a saved row yet, so there is no order to save: the form's own field carries it.
+    assert.equal((await reorder([third.id, first.id, second.id])).status, 404);
+    const saved = await adminPost('/admin/announcements', {
+      title: 'Dragged before saving',
+      body: 'x',
+      published: '1',
+      pending_images: [third.id, first.id, second.id].join(','),
+    });
+    assert.equal(saved.status, 302);
+    const { announcements } = await (await req('/api/announcements', { as: 'member' })).json();
+    const mine = announcements.find((x) => x.title === 'Dragged before saving');
+    assert.deepEqual(mine.images.map((i) => i.url), [third.url, first.url, second.url]);
+  });
+});
+
 describe('images added before the first save', () => {
   // On a New page there is no row yet: an upload without an owner id is stored as pending, the form
   // carries its id in `pending_images`, and the save attaches it.
@@ -536,5 +644,44 @@ describe('the image route serves the key\'s type, whatever the store holds', { s
 
   test('a key with an extension this app never makes is not served at all', async () => {
     assert.equal((await app.fetch(new Request(`http://ward.test/images/${HTML_KEY}`))).status, 404);
+  });
+});
+
+// A database from before `attachments.sort_order`: the column arrives with every row at 0, and the
+// queries fall back to the id, so a ward's images stay in upload order until somebody drags them.
+describe('a database from before images could be ordered', { skip: TARGET === 'worker' }, () => {
+  let dir;
+
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), 'image-order-'));
+  });
+
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  test('migrates, keeps upload order, and takes a new order', async () => {
+    const driver = createSqliteDriver(join(dir, 'ward.db'));
+    await db.initDb(driver);
+    await driver.run(`ALTER TABLE attachments DROP COLUMN sort_order`);
+    for (const key of ['a.png', 'b.png', 'c.png']) {
+      await driver.run(
+        `INSERT INTO attachments (owner_type, owner_id, key, filename, content_type, size) VALUES ('announcement', 7, ?, NULL, 'image/png', 1)`,
+        [key],
+      );
+    }
+    await db.setSetting('schema_version', '13');
+    await db.initDb();
+
+    const keys = async () => (await db.listAttachments('announcement', 7)).map((r) => r.key);
+    assert.deepEqual(await keys(), ['a.png', 'b.png', 'c.png']);
+    await db.createAttachment({ ownerType: 'announcement', ownerId: 7, key: 'd.png', filename: null, contentType: 'image/png', size: 1 });
+    assert.deepEqual(await keys(), ['a.png', 'b.png', 'c.png', 'd.png'], 'a new one still goes last');
+    const rows = await db.listAttachments('announcement', 7);
+    await db.reorderAttachments('announcement', 7, rows.map((r) => r.id).reverse());
+    assert.deepEqual(await keys(), ['d.png', 'c.png', 'b.png', 'a.png']);
+    assert.deepEqual(
+      (await db.listAttachmentsForOwners('announcement', [7])).map((r) => r.key),
+      ['d.png', 'c.png', 'b.png', 'a.png'],
+      'the many-owner query agrees',
+    );
   });
 });

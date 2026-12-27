@@ -32,6 +32,7 @@ import {
   updateAnnouncement,
   deleteAnnouncement,
   reorderAnnouncements,
+  reorderAttachments,
   countPublicAnnouncements,
   listPublicPages,
   listExportablePages,
@@ -284,8 +285,14 @@ const MAX_MANUAL_SENDS_PER_HOUR = 5;
 const MAX_PENDING_ATTACHMENTS = 30;
 
 /**
- * The pending images a New form carries (`pending_images`, comma-separated ids, in the order they
- * were added) — at most what one row may hold.
+ * A reorder's id list is refused past this: generous beside MAX_ATTACHMENTS_PER_OWNER, whose check
+ * two racing uploads can overshoot by one, and still a bound on what the route will look at.
+ */
+const MAX_REORDER_IDS = 50;
+
+/**
+ * The pending images a New form carries (`pending_images`, comma-separated ids, in the order the
+ * form showed them) — at most what one row may hold.
  */
 function pendingIds(body: Record<string, unknown>): number[] {
   return [...new Set(String(body.pending_images ?? '').split(',').map(Number))]
@@ -2040,6 +2047,32 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
     }
     const pdf = thumbKey ? await dashboardPdfHref({ owner_type: storedOwner, key }) : undefined;
     return json(c, { id, key, url: `/images/${thumbKey ?? key}`, alt: filename ?? '', ...(pdf ? { pdf } : {}) }, 201);
+  });
+
+  // Persist a drag-to-reorder of the editor's Images list. Body: { ids: number[] } in the new
+  // order. The owner is read off the first row rather than taken from the body, and the write is
+  // scoped to it, so the list can only rearrange one announcement's, page's or program's images.
+  // Not for pending images: a New form keeps their order in its own `pending_images` field.
+  app.post('/admin/attachments/reorder', requireAuth, async (c) => {
+    const { ids } = (await readBody(c)) as { ids?: unknown };
+    if (
+      !Array.isArray(ids) ||
+      ids.length === 0 ||
+      ids.length > MAX_REORDER_IDS ||
+      ids.some((x) => typeof x !== 'number' || !Number.isInteger(x))
+    ) {
+      return json(c, { error: 'Invalid ids' }, 400);
+    }
+    const first = await attachmentById(ids[0] as number);
+    if (!first || first.owner_type === PENDING_OWNER) return json(c, { error: 'Not found' }, 404);
+    // The whole owner is renumbered, not just the rows the list names: the listed ones first, then
+    // any it leaves out (uploaded in another tab since the page was drawn) in the order they had.
+    // Writing only the listed rows would leave an unlisted one tied with whichever took its number.
+    const current = (await listAttachments(first.owner_type, first.owner_id)).map((row) => row.id);
+    const listed = [...new Set(ids as number[])].filter((id) => current.includes(id));
+    const order = [...listed, ...current.filter((id) => !listed.includes(id))];
+    await reorderAttachments(first.owner_type, first.owner_id, order);
+    return json(c, { ok: true });
   });
 
   app.delete('/admin/attachments/:id', requireAuth, async (c) => {

@@ -8,10 +8,11 @@ What changes from one version to the next, newest first, in the style of [Keep a
 
 ## Unreleased
 
-First public release. Everything described in [README.md](./README.md), [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) is in it; `SCHEMA_VERSION` is 13.
+First public release. Everything described in [README.md](./README.md), [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) and [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) is in it; `SCHEMA_VERSION` is 14.
 
 ### Added
 
+- **Images and PDFs can be dragged into order.** In the editor's *Images and PDFs* card, drag a thumbnail to move it (on a phone, press and hold first). The order is the one members see, and for an announcement or a page that goes out with them, the one the copied email text and the announcements PDF use; it works on a new announcement, page or program before the first save too. Until something is dragged the order is the order of upload, as before, and a new upload goes last. `SCHEMA_VERSION` 14 adds `attachments.sort_order`; nothing to do by hand.
 - **A one-page poster for a bulletin board.** The Printable Flyer menu now has a third choice, *Poster*: a single Letter page with the QR code 90 mm across and three steps that work on any phone (scan the code, follow the Weekly Notifications box, turn on notifications). A footer shows the ward's own home-screen icon, so members who already have the app know what to look for. It leaves out each platform's own steps because the page the code opens already shows them for the phone in hand. Anyone who can see the board can get in, so it belongs inside the building.
 
 ### Fixed

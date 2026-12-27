@@ -3580,6 +3580,8 @@ function imagesCard(opts: {
   maxAttachments: number;
   blurb: string;
   pending: string;
+  /** Who gets the images in the order set here: a program's never leave the app, a page's may. */
+  order: string;
 }): string {
   const attachments = opts.attachments ?? [];
   // On a New page the images are pending until the form is saved: their ids ride in a hidden field
@@ -3603,6 +3605,8 @@ function imagesCard(opts: {
 ${attachments.map(attachmentThumb).join('\n')}
       </ul>
       <p class="muted small" id="attachment-empty"${attachments.length ? ' hidden' : ''}>No images or PDFs yet.</p>
+      <!-- Shown by the script once there are two to put in order, and only if it can drag them. -->
+      <p class="muted small" id="attachment-reorder-hint" hidden>Drag to reorder. ${opts.order}</p>
       <div class="actions attachment-actions">
         <!-- The real file input, visually hidden but still focusable, under a label drawn as a
              button: the browser's own "Choose File / No file chosen" control matched nothing else
@@ -3626,6 +3630,7 @@ const EDITOR_HEAD = '';
  */
 function editorScripts(opts: { kind: 'announcement' | 'page' | 'program'; placeholder: string }): string {
   return `<script src="/vendor/editor.js"></script>
+  <script src="/vendor/sortable.min.js"></script>
   ${scriptTag()}
     (function () {
       var el = document.getElementById('body');
@@ -3660,10 +3665,14 @@ function editorScripts(opts: { kind: 'announcement' | 'page' | 'program'; placeh
         return list.querySelectorAll('[data-attachment]').length;
       }
 
+      var canSort = typeof Sortable !== 'undefined';
+      var reorderHint = document.getElementById('attachment-reorder-hint');
+
       function sync() {
         var full = count() >= max;
         input.disabled = full;
         empty.hidden = count() > 0;
+        if (reorderHint) reorderHint.hidden = !canSort || count() < 2;
         if (full) status.textContent = 'That is the maximum of ' + max + ' images and PDFs.';
         else if (status.textContent.indexOf('maximum') > -1) status.textContent = '';
       }
@@ -3862,6 +3871,51 @@ function editorScripts(opts: { kind: 'announcement' | 'page' | 'program'; placeh
           });
       }
 
+      // Drag-to-reorder (SortableJS, vendored; without it the list simply stays in upload order).
+      // The whole tile drags, since a thumbnail has no room for a handle; a touch has to rest on it
+      // a moment first, so a thumb passing over the grid still scrolls the page.
+      if (canSort) {
+        // What the last failed save said, so a later success clears that and nothing else: the
+        // status line is also the uploader's ("Uploading…") and the limit's.
+        var orderError = '';
+        list.classList.add('sortable');
+        Sortable.create(list, {
+          animation: 150,
+          delay: 200,
+          delayOnTouchOnly: true,
+          filter: '[data-delete-attachment]',
+          preventOnFilter: false,
+          onEnd: function (e) {
+            if (e.oldIndex === e.newIndex) return;
+            var ids = Array.prototype.map.call(list.querySelectorAll('[data-attachment]'), function (li) {
+              return li.getAttribute('data-attachment');
+            });
+            // A New page: nothing to tell the server yet. The save claims them in the field's order.
+            if (pendingField) return setPending(ids);
+            // keepalive: a Save pressed straight after a drag must not cancel this on its way out.
+            fetch('/admin/attachments/reorder', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ ids: ids.map(Number) }),
+              redirect: 'manual',
+              keepalive: true,
+            })
+              .then(function (r) {
+                // An expired session is a redirect to the sign-in page (see the upload above).
+                if (r.type === 'opaqueredirect' || r.redirected) throw new Error('Signed out — sign in again, then reload and try again.');
+                if (!r.ok) throw new Error('Could not save the new order — please reload and try again.');
+                if (orderError && status.textContent === orderError) status.textContent = '';
+                orderError = '';
+                sync();
+              })
+              .catch(function (err) {
+                orderError = err.message;
+                status.textContent = orderError;
+              });
+          },
+        });
+      }
+
       input.addEventListener('change', function () { if (input.files && input.files[0]) upload(); });
       list.addEventListener('click', function (e) {
         var target = e.target.closest('[data-delete-attachment]');
@@ -3921,6 +3975,7 @@ export function announcementForm(opts: {
       opens it full-screen. Up to ${maxAttachments}; large photos are shrunk in your browser before
       they upload.`,
     pending: `They are attached to the announcement when you save it.`,
+    order: `Members see them in this order, and so do the copied email text and the PDF.`,
   });
   const action =
     opts.mode === 'new' ? '/admin/announcements' : `/admin/announcements/${a?.id}`;
@@ -4010,6 +4065,7 @@ export function pageForm(opts: {
       served without the access code, so nothing personal belongs in one — put a list in the text,
       not in a picture of it.`,
     pending: `They are attached to the page when you save it.`,
+    order: `Members see them in this order, and so do the copied email text and the PDF when the page goes out with the announcements.`,
   });
   const action = opts.mode === 'new' ? '/admin/pages' : `/admin/pages/${p?.id}`;
   const title = opts.mode === 'new' ? 'New Resource Page' : 'Edit Resource Page';
@@ -4161,6 +4217,7 @@ export function programForm(opts: {
       Tapping one opens it full-screen. Up to ${maxAttachments}; large photos are shrunk in your
       browser before they upload.`,
     pending: `They are attached to the program when you save it.`,
+    order: `Members see them in this order.`,
   });
   const action = opts.mode === 'new' ? '/admin/programs' : `/admin/programs/${p?.id}`;
   const title = opts.mode === 'new' ? 'New Program' : 'Edit Program';

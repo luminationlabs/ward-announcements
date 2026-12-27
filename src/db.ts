@@ -228,7 +228,8 @@ const SCHEMA: string[] = [
     size         INTEGER NOT NULL,
     created_at   TEXT NOT NULL DEFAULT (datetime('now')),
     thumb_key    TEXT,                               -- a PDF's first page, also under /images/
-    page_count   INTEGER                             -- a PDF's pages, as the dashboard counted them
+    page_count   INTEGER,                            -- a PDF's pages, as the dashboard counted them
+    sort_order   INTEGER NOT NULL DEFAULT 0          -- place among its owner's attachments; ties fall back to id
   )`,
 
   `CREATE INDEX IF NOT EXISTS idx_attachments_owner ON attachments (owner_type, owner_id)`,
@@ -316,8 +317,9 @@ const SCHEMA: string[] = [
  * 11 — `attachments.thumb_key` (a PDF attachment's first-page thumbnail).
  * 12 — `attachments.page_count` (a PDF attachment's pages).
  * 13 — `pages.exportable` (a resource page that may go out with the announcements preview and PDF).
+ * 14 — `attachments.sort_order` (drag-to-reorder an announcement's, page's or program's images).
  */
-const SCHEMA_VERSION = '13';
+const SCHEMA_VERSION = '14';
 
 /**
  * Columns an already-created table needs. `CREATE TABLE IF NOT EXISTS` cannot express one, so the
@@ -368,6 +370,11 @@ const MIGRATIONS: { table: string; column: string; sql: string }[] = [
     table: 'pages',
     column: 'exportable',
     sql: `ALTER TABLE pages ADD COLUMN exportable INTEGER NOT NULL DEFAULT 0`,
+  },
+  {
+    table: 'attachments',
+    column: 'sort_order',
+    sql: `ALTER TABLE attachments ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`,
   },
 ];
 
@@ -952,6 +959,11 @@ export interface AttachmentRow {
   thumb_key: string | null;
   /** A PDF's pages, as counted on upload; null for an image or a PDF from before it was recorded. */
   page_count: number | null;
+  /**
+   * Its place among its owner's attachments, lowest first. Rows from before the column all hold 0,
+   * so every query orders by this and then by id: an owner nobody has reordered keeps upload order.
+   */
+  sort_order: number;
 }
 
 /** Every stored object a row names: the file itself and, for a PDF, its thumbnail. */
@@ -963,7 +975,7 @@ const ATTACH = {
   forOwner: `
     SELECT * FROM attachments
     WHERE owner_type = ? AND owner_id = ?
-    ORDER BY id ASC
+    ORDER BY sort_order ASC, id ASC
   `,
   countForOwner: `SELECT COUNT(*) AS n FROM attachments WHERE owner_type = ? AND owner_id = ?`,
   byId: `SELECT * FROM attachments WHERE id = ?`,
@@ -972,10 +984,15 @@ const ATTACH = {
   // ward has a few hundred rows, and an index in `SCHEMA` would run before the migration that adds
   // the column on an existing database.
   byKey: `SELECT * FROM attachments WHERE key = ? OR thumb_key = ?`,
+  // A new attachment goes last: one past the highest place its owner has given out. Read inside
+  // the insert, so there is no second round trip and no gap for another upload to land in.
   insert: `
-    INSERT INTO attachments (owner_type, owner_id, key, filename, content_type, size, thumb_key, page_count)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO attachments (owner_type, owner_id, key, filename, content_type, size, thumb_key, page_count, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+      (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM attachments WHERE owner_type = ? AND owner_id = ?))
   `,
+  // Scoped to the owner as well as the id, so a list of ids can only ever move one owner's rows.
+  reorder: `UPDATE attachments SET sort_order = ? WHERE id = ? AND owner_type = ? AND owner_id = ?`,
   delete: `DELETE FROM attachments WHERE id = ?`,
   deleteForOwner: `DELETE FROM attachments WHERE owner_type = ? AND owner_id = ?`,
 };
@@ -1009,7 +1026,7 @@ export async function listAttachmentsForOwners(
       ...(await sql().all<AttachmentRow>(
         `SELECT * FROM attachments
          WHERE owner_type = ? AND owner_id IN (${placeholders(chunk.length)})
-         ORDER BY owner_id ASC, id ASC`,
+         ORDER BY owner_id ASC, sort_order ASC, id ASC`,
         [ownerType, ...chunk],
       )),
     );
@@ -1040,15 +1057,15 @@ export async function countPendingAttachments(): Promise<number> {
 
 /**
  * Attach pending images to the row just saved. Only rows still pending move, so an id that was
- * already claimed, swept or made up is simply ignored. In the order given, which is the order the
- * clerk added them.
+ * already claimed, swept or made up is simply ignored. In the order given — the order the form
+ * showed them in, which is the order the clerk added them unless they dragged them into another.
  */
 export async function claimPendingAttachments(ids: number[], ownerType: string, ownerId: number): Promise<void> {
   if (ids.length === 0) return;
   await sql().batch(
-    ids.map((id) => ({
-      sql: `UPDATE attachments SET owner_type = ?, owner_id = ? WHERE id = ? AND owner_type = ?`,
-      params: [ownerType, ownerId, id, PENDING_OWNER],
+    ids.map((id, order) => ({
+      sql: `UPDATE attachments SET owner_type = ?, owner_id = ?, sort_order = ? WHERE id = ? AND owner_type = ?`,
+      params: [ownerType, ownerId, order, id, PENDING_OWNER],
     })),
   );
 }
@@ -1114,8 +1131,23 @@ export async function createAttachment(input: {
     input.size,
     input.thumbKey ?? null,
     input.pageCount ?? null,
+    input.ownerType,
+    input.ownerId,
   ]);
   return info.lastRowId;
+}
+
+/**
+ * Save a drag-to-reorder of one owner's attachments: each id takes its index as `sort_order`. An id
+ * that is not that owner's is ignored. The caller passes every one of the owner's rows (the route
+ * appends any the dashboard's list left out), so no two end up sharing a number. Same shape as
+ * `reorderAnnouncements`.
+ */
+export async function reorderAttachments(ownerType: string, ownerId: number, orderedIds: number[]): Promise<void> {
+  if (orderedIds.length === 0) return;
+  await sql().batch(
+    orderedIds.map((id, order) => ({ sql: ATTACH.reorder, params: [order, id, ownerType, ownerId] as SqlValue[] })),
+  );
 }
 
 export async function deleteAttachment(id: number): Promise<void> {

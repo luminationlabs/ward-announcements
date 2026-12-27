@@ -1885,6 +1885,23 @@ a.btn {
   object-fit: cover;
 }
 
+/* Tiles that can be dragged into order (the editor script adds the class once SortableJS is there).
+   A touch drag starts with a press-and-hold, which is also how iOS opens its Save/Copy sheet on an
+   image and how any phone starts selecting: both are turned off here, or they take the gesture. */
+.attachment-grid.sortable .attachment {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.attachment-grid.sortable .attachment img {
+  cursor: grab;
+}
+
+.attachment-grid.sortable .attachment.sortable-chosen {
+  background: none;
+}
+
 .attachment-actions {
   display: flex;
   flex-wrap: wrap;
