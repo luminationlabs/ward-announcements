@@ -5,7 +5,7 @@
 //     npm run hymns
 //
 // It fetches the two hymnbook index pages on churchofjesuschrist.org, reads each entry's number
-// *as the page prints it* (the `songNumber` span inside every hymn link) together with the link's
+// *as the page prints it* (the bold `N.` that opens every hymn link's title) together with the link's
 // page slug, and writes the table. Numbers are never inferred from list order, and a page address
 // is never derived from a title: an entry the index does not show with a number is not in the table.
 //
@@ -55,9 +55,13 @@ async function fetchIndex(path) {
 }
 
 /**
- * Every `<a href="<path>/<slug>?lang=eng">…<span class="songNumber-…">N</span>…</a>` on the page.
- * The same link appears more than once (table of contents and body), so entries are collected by
- * number; a number that points at two different slugs is a conflict and stops the run.
+ * Every `<a href="<path>/<slug>?lang=eng">…<strong>N<!-- -->. </strong>Title…</a>` on the page.
+ * A link can appear more than once, so entries are collected by number; a number that points at
+ * two different slugs is a conflict and stops the run.
+ *
+ * The number's markup has changed once already: until late 2026 it was a
+ * `<span class="songNumber-…">N</span>`, and the redesigned index dropped that class, which parsed
+ * to no hymns at all. Both shapes are read, so an older cached copy of a page still parses.
  */
 function parseIndex(html, path) {
   const linkRe = new RegExp(
@@ -67,7 +71,8 @@ function parseIndex(html, path) {
   const byNumber = new Map();
   let unnumbered = 0;
   for (const [, slug, inner] of html.matchAll(linkRe)) {
-    const num = /class="songNumber[^"]*"[^>]*>\s*(\d+)\s*</.exec(inner)?.[1];
+    const num = (/<strong>\s*(\d+)\s*(?:<!--[^>]*-->)?\s*\.\s*<\/strong>/.exec(inner) ??
+      /class="songNumber[^"]*"[^>]*>\s*(\d+)\s*</.exec(inner))?.[1];
     if (!num) {
       unnumbered++;
       continue;
